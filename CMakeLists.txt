@@ -50,6 +50,8 @@ set(MOTOR_SOURCES
     # ---Save system ---
     src/SceneSerializer.h
     src/SceneSerializer.cpp
+    src/UndoSystem.h
+    src/UndoSystem.cpp
 )
 
 add_executable(Motor ${MOTOR_SOURCES})

@@ -1,4 +1,3 @@
-#pragma once
 #include "SceneSerializer.h"
 #include "GameObject.h"
 #include "Geometria.h"
@@ -113,37 +112,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         return j;
     }
 
-    json SceneToJson(const SceneList& scene) {
-        json root;
-        root["version"] = 1;
-        json objects = json::array();
-        for (const auto& obj : scene) objects.push_back(GameObjectToJson(*obj));
-        root["gameObjects"] = objects;
-        return root;
-    }
-
-    bool SceneFromJson(const json& root, SceneList& outScene, SceneResourceCache& cache) {
-        if (!root.is_object() || !root.contains("gameObjects")) return false;
-        try {
-            SceneList loaded;
-            for (const auto& j : root["gameObjects"]) {
-                loaded.push_back(GameObjectFromJson(j, nullptr, cache));
-            }
-            outScene = std::move(loaded);
-            return true;
-        }
-        catch (const json::exception& e) {
-            LOG("Escena: error al leer los datos (%s)", e.what());
-            return false;
-        }
-    }
-
-    struct LoadCache {
-        std::unordered_map<std::string, std::shared_ptr<Geometria>> geometries;
-        std::unordered_map<std::string, std::shared_ptr<Texture>> textures;
-    };
-
-    std::shared_ptr<Geometria> GetGeometry(const std::string& source, LoadCache& cache) {
+    std::shared_ptr<Geometria> GetGeometry(const std::string& source, SceneResourceCache& cache) {
         // ¿Ya la hemos cargado? Se reutiliza
         if (auto it = cache.geometries.find(source); it != cache.geometries.end()) return it->second;
 
@@ -173,7 +142,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         return geom;
     }
 
-    std::shared_ptr<Texture> GetTexture(const std::string& path, LoadCache& cache) {
+    std::shared_ptr<Texture> GetTexture(const std::string& path, SceneResourceCache& cache) {
         if (auto it = cache.textures.find(path); it != cache.textures.end()) return it->second;
 
         auto tex = std::make_shared<Texture>();
@@ -186,7 +155,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         return tex;
     }
 
-    std::shared_ptr<GameObject> GameObjectFromJson(const json& j, GameObject* parent, LoadCache& cache) {
+    std::shared_ptr<GameObject> GameObjectFromJson(const json& j, GameObject* parent, SceneResourceCache& cache) {
         auto obj = std::make_shared<GameObject>(j.value("name", std::string("GameObject")), parent);
         obj->uid = j.value("uid", obj->uid);
         obj->visible = j.value("visible", true);
@@ -236,7 +205,35 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         }
         return obj;
     }
-} 
+
+
+    json SceneToJson(const SceneList& scene) {
+        json root;
+        root["version"] = 1;
+        json objects = json::array();
+        for (const auto& obj : scene) objects.push_back(GameObjectToJson(*obj));
+        root["gameObjects"] = objects;
+        return root;
+    }
+
+    bool SceneFromJson(const json& root, SceneList& outScene, SceneResourceCache& cache) {
+        if (!root.is_object() || !root.contains("gameObjects")) return false;
+        try {
+            SceneList loaded;
+            for (const auto& j : root["gameObjects"]) {
+                loaded.push_back(GameObjectFromJson(j, nullptr, cache));
+            }
+            outScene = std::move(loaded);
+            return true;
+        }
+        catch (const json::exception& e) {
+            LOG("Escena: error al leer los datos (%s)", e.what());
+            return false;
+        }
+    }
+
+ }
+   
 // Guardar Modificación
 bool SceneSerializer::SaveToFile(const std::string& path, const SceneList& scene) {
 
@@ -264,9 +261,8 @@ bool SceneSerializer::LoadFromFile(const std::string& path, SceneList& outScene,
         return false;
     }
 
-    // false = no lanzar excepción si el JSON está mal; devuelve un json "descartado"
     const json root = json::parse(file, nullptr, false);
-    if (root.is_discarded() || !root.contains("gameObjects")) {
+    if (root.is_discarded() || !SceneFromJson(root, outScene, cache)) {
         LOG("Escena: %s no es un fichero de escena valido", path.c_str());
         return false;
     }
@@ -282,4 +278,29 @@ std::shared_ptr<GameObject> SceneSerializer::FindByUID(const SceneList& scene, u
             return found;
     }
     return nullptr;                                     // no está en la escena
+}
+
+std::string SceneSerializer::ToString(const SceneList& scene) {
+    // -1 = todo en una sola línea, sin espacios: ocupa menos memoria
+    return SceneToJson(scene).dump(-1, ' ',false,json::error_handler_t::replace);
+}
+
+bool SceneSerializer::FromString(const std::string& text, SceneList& outScene, SceneResourceCache& cache) {
+    const json root = json::parse(text, nullptr, false);   // false = no lanzar excepción
+    if (root.is_discarded()) return false;                 // el texto no era un JSON válido
+    return SceneFromJson(root, outScene, cache);
+}
+
+void SceneSerializer::CollectResources(const SceneList& scene, SceneResourceCache& cache) {
+    for (const auto& obj : scene) {
+        if (obj->mesh->geometry) {
+            cache.geometries.emplace(MakeRelativePath(obj->mesh->geometry->GetFilePath()),
+                obj->mesh->geometry);
+        }
+        if (obj->texture->HasOverride()) {
+            cache.textures.emplace(MakeRelativePath(obj->texture->overrideTexture->GetPath()),
+                obj->texture->overrideTexture);
+        }
+        CollectResources(obj->children, cache);   // y lo mismo con sus hijos
+    }
 }

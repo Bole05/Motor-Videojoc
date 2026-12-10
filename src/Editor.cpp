@@ -65,6 +65,9 @@ bool Editor::Init(Window& window) {
     shaderStatusOk = renderer.shader.IsValid() && renderer.shader.GetLastError().empty();
     shaderStatus = shaderStatusOk ? "Shader compilado correctamente." : renderer.shader.GetLastError();
     CopyShaderSourcesToEditor();
+
+    // La escena cargada al arrancar es el punto de partida del historial
+    undo.Reset(renderer.objects, SelectedUID());
     return true;
 }
 
@@ -109,6 +112,56 @@ void Editor::Draw(Window& window) {
         revealSelectionInHierarchy = (lastSelected != nullptr);
     }
     DrawUI(window);
+    UpdateUndoHistory();
+}
+
+uint32_t Editor::SelectedUID() const {
+    return renderer.selectedObject ? renderer.selectedObject->uid : 0;
+}
+
+void Editor::SelectByUID(uint32_t uid) {
+    renderer.selectedObject = SceneSerializer::FindByUID(renderer.objects, uid);
+}
+
+void Editor::Undo() {
+    uint32_t selected = SelectedUID();
+    if (undo.Undo(renderer.objects, selected)) {
+        SelectByUID(selected);
+        LOG("Deshacer (quedan %zu pasos)", undo.GetUndoCount());
+    }
+    sceneChanged = false;
+}
+
+void Editor::Redo() {
+    uint32_t selected = SelectedUID();
+    if (undo.Redo(renderer.objects, selected)) {
+        SelectByUID(selected);
+        LOG("Rehacer (quedan %zu pasos)", undo.GetRedoCount());
+    }
+    sceneChanged = false;
+}
+
+void Editor::UpdateUndoHistory() {
+    // 1. Deshacer/rehacer pedido desde el menú Edit: se hace aquí, al final del frame
+    if (pendingHistoryStep < 0) Undo();
+    else if (pendingHistoryStep > 0) Redo();
+    pendingHistoryStep = 0;
+
+    // 2. ¿Se está usando algún control de ImGui ahora mismo?
+    const bool anyItemActive = ImGui::IsAnyItemActive();
+
+    if (!anyItemActive) {
+        if (wasItemActive || sceneChanged) {
+            // Se acaba de soltar un control, o hubo un cambio por teclado: foto
+            undo.Commit(renderer.objects, SelectedUID());
+            sceneChanged = false;
+        }
+        else {
+            // No ha pasado nada: solo apuntar qué está seleccionado
+            undo.TrackSelection(SelectedUID());
+        }
+    }
+    wasItemActive = anyItemActive;
 }
 
 void Editor::EndFrame() {
@@ -134,6 +187,7 @@ const Editor::TextureDropZone* Editor::FindDropZone(const glm::vec2& p) const {
 }
 
 void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
+    MarkSceneChanged();
     const std::string ext = ToLowerExt(path);
     const bool isImage = (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "dds" ||
                           ext == "tga" || ext == "bmp" || ext == "tif" || ext == "tiff");
@@ -177,7 +231,7 @@ void Editor::DrawHierarchyNode(const std::shared_ptr<GameObject>& obj) {
 
     const char* visTag = obj->visible ? "[v] " : "[x] ";
     const char* typeTag = obj->mesh->geometry ? "" : "(o) "; // (o) = GameObject vacío
-    const bool open = ImGui::TreeNodeEx((void*)obj.get(), flags, "%s%s%s", visTag, typeTag, obj->name.c_str());
+    const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)obj->uid, flags, "%s%s%s", visTag, typeTag, obj->name.c_str());
     const ImVec2 rowMin = ImGui::GetItemRectMin();
     const ImVec2 rowMax = ImGui::GetItemRectMax();
     if (revealSelectionInHierarchy && obj == renderer.selectedObject) {
@@ -768,14 +822,15 @@ void Editor::DrawMainMenuBar(Window& window) {
         }
         if (ImGui::MenuItem("Cargar Escena")) {
             SceneSerializer::SceneList loaded;
-            // UID del objeto seleccionado ANTES de cargar (0 si no hay ninguno)
-            const uint32_t selUID = renderer.selectedObject ? renderer.selectedObject->uid : 0;
-            if (SceneSerializer::LoadFromFile("assets/Scenes/Escena.scene", loaded)) {
+            SceneResourceCache& cache = undo.GetCache();                  // el almacén del deshacer
+            SceneSerializer::CollectResources(renderer.objects, cache);
+            if (SceneSerializer::LoadFromFile("assets/Scenes/Escena.scene", loaded, cache)) {
                 renderer.objects = std::move(loaded);
-                // Volver a seleccionarlo en la escena nueva (nullptr si no está)
-                renderer.selectedObject = SceneSerializer::FindByUID(renderer.objects, selUID);
+                renderer.selectedObject.reset();
+                undo.Reset(renderer.objects, 0);                          // escena nueva = historial nuevo
             }
         }
+
         ImGui::Separator();
         if (ImGui::MenuItem("Salir", "Alt+F4")) {
             SDL_Event quitEvent;
@@ -783,6 +838,15 @@ void Editor::DrawMainMenuBar(Window& window) {
             quitEvent.type = SDL_EVENT_QUIT;
             SDL_PushEvent(&quitEvent);
         }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Edit")) {
+        if (ImGui::MenuItem("Deshacer", "Ctrl+Z", false, undo.CanUndo())) pendingHistoryStep = -1;
+        if (ImGui::MenuItem("Rehacer", "Ctrl+Y", false, undo.CanRedo())) pendingHistoryStep = +1;
+        ImGui::Separator();
+        ImGui::TextDisabled("Historial: %zu deshacer / %zu rehacer",
+            undo.GetUndoCount(), undo.GetRedoCount());
         ImGui::EndMenu();
     }
 

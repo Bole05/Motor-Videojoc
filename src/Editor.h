@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 #include "Window.h"
+#include <cstdint>
+#include "UndoSystem.h"
 
 class Renderer;
 class GameObject;
@@ -51,6 +53,12 @@ public:
     void OnFileDragBegin() { isDraggingFile = true; }
     void OnFileDragMove(float x, float y) { isDraggingFile = true; dragPos = glm::vec2(x, y); }
     void OnFileDragEnd() { isDraggingFile = false; }
+
+    // Deshacer / rehacer (Ctrl+Z / Ctrl+Y)
+    void Undo();
+    void Redo();
+    // Avisa de un cambio hecho fuera de ImGui (teclas Supr, Ctrl+D, soltar un fichero...)
+    void MarkSceneChanged() { sceneChanged = true; }
 
 private:
     void DrawUI(Window& window);
@@ -128,4 +136,14 @@ private:
     // Diálogo de carga manual
     char loadPathBuffer[512] = "";
     bool showLoadModal = false;
+
+    // Deshacer / rehacer
+    void UpdateUndoHistory();          // decide cuándo hacer la foto (Commit)
+    uint32_t SelectedUID() const;      // UID del objeto seleccionado (0 = ninguno)
+    void SelectByUID(uint32_t uid);    // seleccionar un objeto por su UID
+
+    UndoSystem undo;
+    bool sceneChanged = false;         // hay un cambio pendiente de guardar
+    bool wasItemActive = false;        // el frame anterior se estaba usando un control de ImGui
+    int pendingHistoryStep = 0;        // -1 = deshacer, +1 = rehacer (pedido desde el menú)
 };

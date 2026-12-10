@@ -169,16 +169,26 @@ void Engine::ProcessInput() {
         }
         else if (event.type == SDL_EVENT_KEY_DOWN) {
             if (!editor.WantTextInput()) {
-                // Atajos de modelado tipo Blender / Unity
+                const bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
+                const bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+
                 if (event.key.key == SDLK_DELETE) {
                     renderer.DeleteSelected();
+                    editor.MarkSceneChanged();          // nuevo
                 }
-                else if (event.key.key == SDLK_D && (event.key.mod & SDL_KMOD_CTRL)) {
+                else if (event.key.key == SDLK_D && ctrl) {
                     renderer.DuplicateSelected();
+                    editor.MarkSceneChanged();          // nuevo
+                }
+                else if (event.key.key == SDLK_Z && ctrl) {   // nuevo
+                    if (shift) editor.Redo();           // Ctrl+Shift+Z = rehacer
+                    else       editor.Undo();           // Ctrl+Z = deshacer
+                }
+                else if (event.key.key == SDLK_Y && ctrl) {   // nuevo
+                    editor.Redo();                      // Ctrl+Y = rehacer
                 }
                 else if (event.key.key == SDLK_F && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
-                    // Tecla F: enfocar la cámara en el objeto seleccionado
-                    renderer.FocusSelected();
+                    renderer.FocusSelected();           // esto ya lo tenías
                 }
             }
         }
