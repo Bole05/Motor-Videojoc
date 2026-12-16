@@ -2,6 +2,35 @@
 #include "ResourceMesh.h"
 #include "ResourceTexture.h"
 #include <random>
+#include <filesystem>
+#include <SDL3/SDL.h>
+#include "Log.h"
+
+std::string ResourceManager::GetBaseDir() {
+    const char* base = SDL_GetBasePath();   // p.ej. "C:/.../build/Debug/"
+    if (!base) return std::string();
+
+    return std::filesystem::path(base).generic_string();
+
+}
+
+void ResourceManager::Init() const {
+    std::error_code ec;
+    for (const char* folder : { "Library/Meshes", "Library/Textures", "Library/Models" }) {
+        std::filesystem::create_directories(GetBaseDir() + folder, ec);
+    }
+    LOG("Library preparada en %sLibrary/", GetBaseDir().c_str());
+}
+
+std::string ResourceManager::GenLibraryPath(Resource::Type type, UID uid) {
+    const std::string name = std::to_string(uid);
+    switch (type) {
+    case Resource::Type::Texture: return GetBaseDir() + "Library/Textures/" + name + ".dds";
+    case Resource::Type::Mesh:    return GetBaseDir() + "Library/Meshes/" + name + ".mesh";
+    case Resource::Type::Model:   return GetBaseDir() + "Library/Models/" + name + ".model";
+    default:                      return std::string();
+    }
+}
 
 UID ResourceManager::GenerateUID() {
     static std::mt19937 generator(std::random_device{}());
@@ -24,6 +53,7 @@ Resource* ResourceManager::CreateNewResource(Resource::Type type, UID uid) {
 
     Resource* ptr = resource.get();          // guardamos el puntero antes de mover
     resources[uid] = std::move(resource);    // el map pasa a ser el dueño
+    ptr->SetLibraryFile(GenLibraryPath(type, uid));   // cada recurso sabe d¨®nde est¨¢ su fichero
     return ptr;
 }
 

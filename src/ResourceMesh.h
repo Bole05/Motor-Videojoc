@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <glm/glm.hpp>
+#include <string>
 #include "Resource.h"
 
 // Recurso malla: UNA submalla ya convertida (Library/Meshes/<uid>.mesh)
@@ -24,7 +25,12 @@ public:
     bool HasNormals() const { return !normals.empty(); }
     bool HasTexCoords() const { return !texCoords.empty(); }
 
-    void ComputeAABB();   // calcula aabbMin / aabbMax a partir de los v¨¦rtices
+    // calcula aabbMin / aabbMax a partir de los v¨¦rtices
+    void ComputeAABB();  
+
+    // Formato propio: fichero binario .mesh
+    bool SaveToFile(const std::string& path) const;
+    bool LoadFromFile(const std::string& path);
 
     // --- Buffers en la GPU (0 = no subido) ---
     unsigned int vboVertices = 0;

@@ -1,4 +1,6 @@
 #include "Engine.h"
+#include "ResourceTexture.h"
+#include "ResourceMesh.h"
 #include <glad/glad.h>
 #include <fmt/core.h>
 #include "Log.h"
@@ -54,6 +56,35 @@ bool Engine::Init() {
 
     lastTime = SDL_GetTicks();
     
+    // ---- PRUEBA FASE 3 (borrar después) ----
+    {
+        ResourceManager& rm = renderer.resources;
+
+        // 1. Textura: PNG -> DDS -> cargar el DDS
+        Resource* t = rm.CreateNewResource(Resource::Type::Texture);
+        const std::string png = ResourceManager::GetBaseDir() + "assets/Lenna.png";
+        if (ResourceTexture::ImportToLibrary(png, t->GetLibraryFile())) {
+            auto* rt = static_cast<ResourceTexture*>(rm.RequestResource(t->GetUID()));
+            if (rt) LOG("Prueba DDS: %s (%dx%d)", t->GetLibraryFile().c_str(),
+                rt->GetTexture().GetWidth(), rt->GetTexture().GetHeight());
+            rm.ReleaseResource(t->GetUID());
+        }
+
+        // 2. Malla: un cuadrado -> .mesh -> borrar de RAM -> volver a leer el .mesh
+        auto* m = static_cast<ResourceMesh*>(rm.CreateNewResource(Resource::Type::Mesh));
+        m->vertices = { 0,0,0,  1,0,0,  1,1,0,  0,1,0 };   // 4 vértices
+        m->indices = { 0,1,2,  0,2,3 };                   // 2 triángulos
+        m->ComputeAABB();
+        m->SaveToFile(m->GetLibraryFile());
+
+        m->vertices.clear();   // ahora la malla solo existe en el fichero
+        m->indices.clear();
+
+        rm.RequestResource(m->GetUID());   // LoadInMemory -> LoadFromFile
+        LOG("Prueba MESH: %s -> %u vertices, %u indices", m->GetLibraryFile().c_str(),
+            m->GetVertexCount(), m->GetIndexCount());
+        rm.ReleaseResource(m->GetUID());
+    }   
     return true;
 }
 

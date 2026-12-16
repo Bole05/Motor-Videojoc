@@ -52,6 +52,9 @@ bool Renderer::Init() {
     Geometria::DebugInit();
     CreateCheckerTexture();
 
+    //Resource Manager
+    resources.Init();
+
     // 3. Cargar la casa (BakerHouse.fbx) automáticamente al arrancar el motor.
     //    Probamos primero la ruta relativa al directorio de trabajo y, si no existe,
     //    la carpeta assets que hay junto al ejecutable.
