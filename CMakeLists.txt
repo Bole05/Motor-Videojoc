@@ -47,11 +47,21 @@ set(MOTOR_SOURCES
     # --- Editor (interfaz con ImGui) ---
     src/Editor.h
     src/Editor.cpp
-    # ---Save system ---
+    #---Save system --- 
     src/SceneSerializer.h
     src/SceneSerializer.cpp
     src/UndoSystem.h
     src/UndoSystem.cpp
+    #---Resouce Manager --- 
+    src/Resource.h
+    src/Resource.cpp
+    src/ResourceMesh.h
+    src/ResourceMesh.cpp
+    src/ResourceTexture.h
+    src/ResourceTexture.cpp
+    src/ResourceManager.h
+    src/ResourceManager.cpp
+
 )
 
 add_executable(Motor ${MOTOR_SOURCES})
