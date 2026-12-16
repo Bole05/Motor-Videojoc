@@ -10,6 +10,7 @@
 #include "Geometria.h"
 #include "GameObject.h"
 #include "Shader.h"
+#include "ResourceManager.h"
 
 // Renderer (parte del MOTOR): escena de GameObjects, cámara, selección y render 3D con OpenGL.
 // No sabe nada de ImGui: toda la interfaz (paneles, menús, inspector...) vive en la clase Editor,
@@ -40,6 +41,9 @@ public:
     void DuplicateSelected();
     void DeleteSelected();
     void ClearScene();
+
+    // Dueño de todas las mallas y texturas (las pide la escena por UID)
+    ResourceManager resources;
 
     // Crea un GameObject vacío (sin malla), como "Create Empty" de Unity.
     // Si parent es nullptr se crea en la raíz de la escena.

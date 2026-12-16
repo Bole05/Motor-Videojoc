@@ -53,6 +53,7 @@ bool Engine::Init() {
     }
 
     lastTime = SDL_GetTicks();
+    
     return true;
 }
 

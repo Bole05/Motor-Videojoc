@@ -19,6 +19,8 @@ public:
     // Consulta un recurso sin cargarlo ni tocar el contador (para el Inspector, por ejemplo)
     Resource* GetResource(UID uid) const;
 
+    // Libera todos los recursos (llamar antes de destruir el contexto de OpenGL)
+    void CleanUp() { resources.clear(); }
 private:
     UID GenerateUID();
 

@@ -1,4 +1,5 @@
 #include "ResourceManager.h"
+#include "ResourceMesh.h"
 #include "ResourceTexture.h"
 #include <random>
 
@@ -17,7 +18,7 @@ Resource* ResourceManager::CreateNewResource(Resource::Type type, UID uid) {
     std::unique_ptr<Resource> resource;
     switch (type) {
     case Resource::Type::Texture: resource = std::make_unique<ResourceTexture>(uid); break;
-        // case Resource::Type::Mesh: lo añadiremos con ResourceMesh
+    case Resource::Type::Mesh:    resource = std::make_unique<ResourceMesh>(uid);    break;
     default: return nullptr;
     }
 

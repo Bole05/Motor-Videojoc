@@ -1030,6 +1030,7 @@ void Renderer::CreateCheckerTexture() {
 // ─────────────────────────────────────────────
 
 void Renderer::CleanUp() {
+    resources.CleanUp();    
     shader.CleanUp();
     checkerTexture.reset();
     Geometria::DebugShutdown();

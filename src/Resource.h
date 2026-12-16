@@ -20,7 +20,7 @@ public:
     UID  GetUID()  const { return uid; }
     Type GetType() const { return type; }
 
-    // Rutas del recurso: solo guardan dónde está cada fichero, no lo leen    
+    // Rutas del recurso: solo guardan dónde est?cada fichero, no lo leen    
     const std::string& GetAssetsFile()  const { return assetsFile; }   // fichero original (Assets/...)
     const std::string& GetLibraryFile() const { return libraryFile; }  // fichero propio (Library/...)
     //Convertir en el formato necesario para la memória
