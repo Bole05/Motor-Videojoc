@@ -12,6 +12,7 @@
 class Renderer;
 class GameObject;
 class Geometria;
+class ComponentMesh;
 
 // Editor (parte del EDITOR): toda la interfaz hecha con Dear ImGui.
 //  - Menú principal (File, GameObject, Geometrías Básicas, View, Debug, Help)
@@ -72,6 +73,7 @@ private:
     void DrawShaderEditor();
     void DrawAssetsPanel();
     void DrawAssetsFolder(const std::string& dir);   // una carpeta de assets/ (recursiva)
+    void DrawMeshResources(ComponentMesh& mesh);   // Inspector: recursos del objeto (fase 8)
     void CompileShaderFromEditor();
     void CopyShaderSourcesToEditor();
 

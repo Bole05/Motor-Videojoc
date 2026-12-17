@@ -1121,6 +1121,111 @@ static void ResourceRefLabel(const Resource& res) {
         ImGui::TextDisabled("[sin cargar]");
 }
 
+// ─────────────────────────────────────────────
+//  Fase 8: elegir recursos (Inspector) y arrastrarlos (Assets -> Inspector)
+// ─────────────────────────────────────────────
+
+// Nombre para mostrar un recurso: "casa.png" o "casa.fbx - malla 66114601"
+static std::string ResourceLabel(const Resource& res) {
+    std::string name = std::filesystem::path(res.GetAssetsFile()).filename().string();
+    if (res.GetType() == Resource::Type::Mesh) name += " - malla " + std::to_string(res.GetUID());
+    return name;
+}
+
+// Una línea gris con los datos del recurso: UID, referencias y si está en memoria
+static void ResourceInfo(const Resource* res) {
+    if (!res) return;
+    ImGui::TextDisabled("UID %u | refs %u | %s", res->GetUID(), res->GetReferenceCount(),
+        res->IsLoadedToMemory() ? "en memoria" : "sin cargar");
+}
+
+// Arrastrar un recurso desde el panel de Assets (se suelta en el Inspector).
+// Llamar justo después del elemento (TreeNodeEx) que se arrastra.
+static void DragResourceSource(const Resource& res) {
+    if (ImGui::BeginDragDropSource()) {
+        const UID uid = res.GetUID();
+        ImGui::SetDragDropPayload("RESOURCE_UID", &uid, sizeof(UID));
+        ImGui::Text("%s: %s", ResourceTypeName(res.GetType()), ResourceLabel(res).c_str());
+        ImGui::EndDragDropSource();
+    }
+}
+
+// Combo para elegir un recurso de un tipo. También acepta un recurso arrastrado desde Assets.
+// Devuelve true si se ha elegido OTRO recurso (queda en 'uid').
+static bool ResourceCombo(const char* label, Resource::Type type, UID& uid, bool allowNone, ResourceManager& rm) {
+    UID chosen = uid;
+    const Resource* current = rm.GetResource(uid);
+    const std::string preview = current ? ResourceLabel(*current)
+        : (uid != 0 ? "(no existe) " + std::to_string(uid) : std::string("(ninguna)"));
+
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        if (allowNone && ImGui::Selectable("(ninguna)", uid == 0)) chosen = 0;
+
+        // Todos los recursos de ese tipo, ordenados por nombre
+        std::vector<const Resource*> list;
+        for (const auto& [id, r] : rm.GetResources()) {
+            if (r->GetType() == type) list.push_back(r.get());
+        }
+        std::sort(list.begin(), list.end(), [](const Resource* a, const Resource* b) {
+            return ResourceLabel(*a) < ResourceLabel(*b);
+            });
+        for (const Resource* r : list) {
+            ImGui::PushID((int)r->GetUID());
+            if (ImGui::Selectable(ResourceLabel(*r).c_str(), r->GetUID() == uid)) chosen = r->GetUID();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+
+    // Soltar encima del combo un recurso arrastrado desde el panel de Assets
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("RESOURCE_UID")) {
+            const UID dropped = *static_cast<const UID*>(payload->Data);
+            const Resource* r = rm.GetResource(dropped);
+            if (r && r->GetType() == type) chosen = dropped;    // solo si es del tipo correcto
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    if (chosen == uid) return false;
+    uid = chosen;
+    return true;
+}
+
+// Sección "Recursos" del Inspector: qué malla y textura usa el objeto, y cambiarlas
+void Editor::DrawMeshResources(ComponentMesh& mesh) {
+    ResourceManager& rm = renderer.resources;
+    std::vector<ModelMeshRef> refs = mesh.resourceRefs;   // copia: se edita y, si cambia, se aplica
+    bool changed = false;
+
+    if (refs.empty()) {
+        // Primitiva u objeto vacío: no usa recursos, pero se le puede asignar una malla
+        ImGui::TextDisabled(mesh.geometry ? "Malla propia del motor (no es un recurso)." : "Sin malla.");
+        UID newMesh = 0;
+        if (ResourceCombo("Asignar malla", Resource::Type::Mesh, newMesh, false, rm)) {
+            refs.push_back({ newMesh, 0 });
+            changed = true;
+        }
+    }
+
+    for (size_t i = 0; i < refs.size(); ++i) {
+        ImGui::PushID((int)i);
+        if (refs.size() > 1) ImGui::Text("Submalla %zu", i);
+        if (ResourceCombo("Malla", Resource::Type::Mesh, refs[i].mesh, false, rm)) changed = true;
+        ResourceInfo(rm.GetResource(refs[i].mesh));
+        if (ResourceCombo("Textura", Resource::Type::Texture, refs[i].texture, true, rm)) changed = true;
+        ResourceInfo(rm.GetResource(refs[i].texture));
+        ImGui::PopID();
+    }
+
+    // Aplicar: la Geometria nueva pide los recursos nuevos y, al sustituir a la vieja,
+    // esta suelta los antiguos (sus contadores bajan; si llegan a 0, se descargan)
+    if (changed) {
+        mesh.SetMeshResources(refs);
+        MarkSceneChanged();
+    }
+}
+
 void Editor::DrawAssetsPanel() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(10.0f, 400.0f), ImGuiCond_FirstUseEver);
@@ -1202,7 +1307,7 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
         if (meshes.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
         const bool open = ImGui::TreeNodeEx(relative.c_str(), flags, "%s", name.c_str());
-
+        if (res && res->GetType() == Resource::Type::Texture) DragResourceSource(*res);   
 
         // Clic derecho sobre el fichero: menu para borrarlo
         if (ImGui::BeginPopupContextItem()) {
@@ -1238,6 +1343,7 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
                 const std::string id = "Malla " + std::to_string(mesh->GetUID());
                 ImGui::TreeNodeEx(id.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_Leaf |
                     ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", id.c_str());
+                DragResourceSource(*mesh);   // fase 8   <-- AQUÍ
                 ResourceTooltip(*mesh);
                 ResourceRefLabel(*mesh);
             }
@@ -1443,6 +1549,10 @@ void Editor::DrawInspectorPanel(Window& window) {
                                        ImGuiSliderFlags_Logarithmic);
                 }
             }
+            // recursos que usa el objeto (UID, referencias) y cambiarlos
+            ImGui::SeparatorText("Recursos");
+            DrawMeshResources(*mesh);
+            ImGui::Separator();
             ImGui::ColorEdit3("Color difuso", glm::value_ptr(mesh->color));
             ImGui::Checkbox("Malla alambrica (wireframe)", &mesh->wireframe);
         }
