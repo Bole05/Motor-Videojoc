@@ -19,6 +19,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <set>
 
 namespace fs = std::filesystem;
 
@@ -77,9 +78,14 @@ namespace {
         glm::vec3 aabbMax = glm::vec3(0.0f);
     };
 
+    // Nodos que no se importan (camaras / luces, segun las opciones)
+    bool IsSkipped(const aiNode* node, const std::set<std::string>& skip) {
+        return node->mNumMeshes == 0 && skip.count(node->mName.C_Str()) > 0;
+    }
+
     // aiNode -> ModelNodeData (recursivo), acumulando la caja del modelo
     void BuildNode(const aiNode* node, const glm::mat4& pendingLocal, const glm::mat4& parentGlobal,
-        const std::vector<ImportedMesh>& meshes, ModelNodeData& out,
+        const std::vector<ImportedMesh>& meshes, const std::set<std::string>& skip, ModelNodeData& out,
         glm::vec3& minV, glm::vec3& maxV) {
         const glm::mat4 local = RemoveBlenderAxisCorrection(pendingLocal * ToGlm(node->mTransformation));
         const glm::mat4 global = parentGlobal * local;
@@ -116,14 +122,16 @@ namespace {
                     helper = helper * ToGlm(cur->mTransformation);
                 }
                 for (unsigned int g = 0; g < cur->mNumChildren; ++g) {
+                    if (IsSkipped(cur->mChildren[g], skip)) continue;
                     out.children.emplace_back();
-                    BuildNode(cur->mChildren[g], helper, global, meshes, out.children.back(), minV, maxV);
+                    BuildNode(cur->mChildren[g], helper, global, meshes, skip, out.children.back(), minV, maxV);
                 }
                 continue;
             }
 
+            if (IsSkipped(child, skip)) continue;
             out.children.emplace_back();
-            BuildNode(child, glm::mat4(1.0f), global, meshes, out.children.back(), minV, maxV);
+            BuildNode(child, glm::mat4(1.0f), global, meshes, skip, out.children.back(), minV, maxV);
         }
     }
 
@@ -221,6 +229,16 @@ bool ResourceManager::ImportModel(const std::string& assetPath, Resource& resour
         UID uid = (m < previousMeshUIDs.size()) ? previousMeshUIDs[m] : 0;
         Resource* existing = GetResource(uid);
         if (existing && existing->GetType() != Resource::Type::Mesh) { existing = nullptr; uid = 0; }
+
+        // Malla en uso: sus datos no cambian con las opciones y otros apuntan a ellos, no se toca
+        if (existing && existing->IsLoadedToMemory()) {
+            const ResourceMesh& used = static_cast<const ResourceMesh&>(*existing);
+            meshes[m].mesh = uid;
+            meshes[m].texture = (ai->mMaterialIndex < materialTextures.size()) ? materialTextures[ai->mMaterialIndex] : 0;
+            meshes[m].aabbMin = used.aabbMin;
+            meshes[m].aabbMax = used.aabbMax;
+            continue;
+        }
         ResourceMesh* mesh = static_cast<ResourceMesh*>(
             existing ? existing : CreateNewResource(Resource::Type::Mesh, uid));
         if (!mesh) continue;
@@ -239,15 +257,39 @@ bool ResourceManager::ImportModel(const std::string& assetPath, Resource& resour
         created.push_back(mesh);
     }
 
+    // Camaras y luces que no se importan (y sus nodos ".Target")
+    const ModelImportOptions& options = model.options;
+    std::set<std::string> skip;
+    if (options.ignoreCameras) {
+        for (unsigned int i = 0; i < scene->mNumCameras; ++i) {
+            skip.insert(scene->mCameras[i]->mName.C_Str());
+            skip.insert(std::string(scene->mCameras[i]->mName.C_Str()) + ".Target");
+        }
+    }
+    if (options.ignoreLights) {
+        for (unsigned int i = 0; i < scene->mNumLights; ++i) {
+            skip.insert(scene->mLights[i]->mName.C_Str());
+            skip.insert(std::string(scene->mLights[i]->mName.C_Str()) + ".Target");
+        }
+    }
+
     // Jerarquia y caja del modelo
     glm::vec3 minV(FLT_MAX), maxV(-FLT_MAX);
     model.root = ModelNodeData();
-    BuildNode(scene->mRootNode, glm::mat4(1.0f), glm::mat4(1.0f), meshes, model.root, minV, maxV);
+    BuildNode(scene->mRootNode, glm::mat4(1.0f), glm::mat4(1.0f), meshes, skip, model.root, minV, maxV);
     if (minV.x <= maxV.x) {
         model.center = (minV + maxV) * 0.5f;
         model.radius = glm::length(maxV - model.center);
         if (model.radius < 0.0001f) model.radius = 1.0f;
     }
+
+    // Ejes: Z arriba -> Y arriba (giro de -90 grados en X sobre la raiz)
+    if (options.upAxis == 1) {
+        const glm::mat4 toYUp = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        model.root.transform = toYUp * model.root.transform;
+        model.center = glm::vec3(toYUp * glm::vec4(model.center, 1.0f));
+    }
+    model.scale = (options.globalScale > 0.0f) ? options.globalScale : 1.0f;
     aiReleaseImport(scene);
 
     // Guardar en Library

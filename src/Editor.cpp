@@ -1366,6 +1366,70 @@ void Editor::DrawMeshResources(ComponentMesh& mesh) {
     }
 }
 
+// Opciones de importado del asset seleccionado. "Aplicar" guarda el .meta y reimporta.
+void Editor::DrawImportOptions() {
+    if (selectedAsset.empty()) return;
+    ResourceManager& rm = renderer.resources;
+    Resource* res = rm.GetResource(rm.Find(selectedAsset));
+    if (!res || (res->GetType() != Resource::Type::Texture && res->GetType() != Resource::Type::Model)) {
+        selectedAsset.clear();
+        return;
+    }
+    const bool isTexture = res->GetType() == Resource::Type::Texture;
+
+    // Al cambiar de asset se copian sus opciones actuales para editarlas
+    if (editedAsset != selectedAsset) {
+        editedAsset = selectedAsset;
+        if (isTexture) editTextureOptions = static_cast<ResourceTexture*>(res)->options;
+        else editModelOptions = static_cast<ResourceModel*>(res)->options;
+    }
+
+    bool open = true;
+    ImGui::SetNextWindowSize(ImVec2(320.0f, 0.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Opciones de importado", &open)) {
+        ImGui::TextWrapped("%s", selectedAsset.c_str());
+        ImGui::Separator();
+
+        if (isTexture) {
+            const char* filters[] = { "Nearest (pixelado)", "Linear", "Mipmaps (trilineal)" };
+            const char* wraps[] = { "Repeat", "Clamp", "Mirror" };
+            ImGui::Combo("Filtrado", &editTextureOptions.filter, filters, IM_ARRAYSIZE(filters));
+            ImGui::Combo("Wrapping", &editTextureOptions.wrap, wraps, IM_ARRAYSIZE(wraps));
+            ImGui::Checkbox("Flip X", &editTextureOptions.flipX);
+            ImGui::SameLine();
+            ImGui::Checkbox("Flip Y", &editTextureOptions.flipY);
+        } else {
+            const char* axes[] = { "Y arriba (sin cambios)", "Z arriba -> Y arriba" };
+            ImGui::DragFloat("Escala global", &editModelOptions.globalScale, 0.01f, 0.01f, 100.0f, "%.2f");
+            ImGui::Combo("Ejes", &editModelOptions.upAxis, axes, IM_ARRAYSIZE(axes));
+            ImGui::Checkbox("Ignorar camaras", &editModelOptions.ignoreCameras);
+            ImGui::SameLine();
+            ImGui::Checkbox("Ignorar luces", &editModelOptions.ignoreLights);
+        }
+
+        ImGui::Spacing();
+        const bool canApply = IsEditing();
+        if (!canApply) ImGui::BeginDisabled();
+        if (ImGui::Button("Aplicar y reimportar")) {
+            if (isTexture) static_cast<ResourceTexture*>(res)->options = editTextureOptions;
+            else static_cast<ResourceModel*>(res)->options = editModelOptions;
+            if (rm.ImportFile(selectedAsset) != 0) LOG("Reimportado con nuevas opciones: %s", selectedAsset.c_str());
+        }
+        if (!canApply) ImGui::EndDisabled();
+
+        if (!isTexture) {
+            ImGui::SameLine();
+            if (ImGui::Button("Anadir a la escena")) {
+                renderer.AddModel(selectedAsset);
+                MarkSceneChanged();
+            }
+            ImGui::TextDisabled("Las instancias que ya estan en la escena no cambian.");
+        }
+    }
+    ImGui::End();
+    if (!open) selectedAsset.clear();
+}
+
 void Editor::DrawAssetsPanel() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(10.0f, 400.0f), ImGuiCond_FirstUseEver);
@@ -1403,6 +1467,8 @@ void Editor::DrawAssetsPanel() {
         ImGui::EndPopup();
     }
     ImGui::End();
+
+    DrawImportOptions();
 }
 
 // Carpeta de assets/: subcarpetas y despues ficheros
@@ -1443,7 +1509,9 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
         if (meshes.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        if (relative == selectedAsset) flags |= ImGuiTreeNodeFlags_Selected;
         const bool open = ImGui::TreeNodeEx(relative.c_str(), flags, "%s", name.c_str());
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) selectedAsset = relative;   // opciones de importado
         if (res && res->GetType() == Resource::Type::Texture) DragResourceSource(*res);   
 
         // Clic derecho: borrar

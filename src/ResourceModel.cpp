@@ -54,6 +54,7 @@ bool ResourceModel::SaveToFile(const std::string& path) const {
     json j;
     j["center"] = json::array({ center.x, center.y, center.z });
     j["radius"] = radius;
+    j["scale"] = scale;
     j["root"] = NodeToJson(root);
 
     std::ofstream out(path);
@@ -83,6 +84,7 @@ bool ResourceModel::LoadFromFile(const std::string& path) {
             center = glm::vec3((*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>());
         }
         radius = j.value("radius", 1.0f);
+        scale = j.value("scale", 1.0f);
     }
     catch (const json::exception& e) {
         LOG("ResourceModel %u: error al leer '%s' (%s)", uid, path.c_str(), e.what());

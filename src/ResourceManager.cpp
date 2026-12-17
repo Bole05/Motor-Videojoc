@@ -32,6 +32,29 @@ namespace {
         return Resource::Type::Unknown;
     }
 
+    json TextureOptionsToJson(const TextureImportOptions& o) {
+        return { {"filter", o.filter}, {"wrap", o.wrap}, {"flipX", o.flipX}, {"flipY", o.flipY} };
+    }
+
+    void TextureOptionsFromJson(const json& j, TextureImportOptions& o) {
+        o.filter = j.value("filter", o.filter);
+        o.wrap = j.value("wrap", o.wrap);
+        o.flipX = j.value("flipX", o.flipX);
+        o.flipY = j.value("flipY", o.flipY);
+    }
+
+    json ModelOptionsToJson(const ModelImportOptions& o) {
+        return { {"globalScale", o.globalScale}, {"upAxis", o.upAxis},
+                 {"ignoreCameras", o.ignoreCameras}, {"ignoreLights", o.ignoreLights} };
+    }
+
+    void ModelOptionsFromJson(const json& j, ModelImportOptions& o) {
+        o.globalScale = j.value("globalScale", o.globalScale);
+        o.upAxis = j.value("upAxis", o.upAxis);
+        o.ignoreCameras = j.value("ignoreCameras", o.ignoreCameras);
+        o.ignoreLights = j.value("ignoreLights", o.ignoreLights);
+    }
+
     // Fecha de modificacion de un fichero
     long long FileTime(const std::string& absPath) {
         std::error_code ec;
@@ -143,6 +166,10 @@ bool ResourceManager::SaveMeta(const Resource& resource, const std::vector<UID>&
     j["type"] = TypeToString(resource.GetType());
     j["modified"] = FileTime(ToAbsolute(resource.GetAssetsFile()));
     if (!meshUIDs.empty()) j["meshes"] = meshUIDs;
+    if (resource.GetType() == Resource::Type::Texture)
+        j["options"] = TextureOptionsToJson(static_cast<const ResourceTexture&>(resource).options);
+    else if (resource.GetType() == Resource::Type::Model)
+        j["options"] = ModelOptionsToJson(static_cast<const ResourceModel&>(resource).options);
 
     const std::string metaFile = ToAbsolute(MetaPath(resource.GetAssetsFile()));
     std::ofstream out(metaFile);
@@ -152,18 +179,6 @@ bool ResourceManager::SaveMeta(const Resource& resource, const std::vector<UID>&
     }
     out << j.dump(2);
     return true;
-}
-
-bool ResourceManager::LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType) {
-    std::ifstream in(ToAbsolute(MetaPath(assetPath)));
-    if (!in) return false;
-
-    const json j = json::parse(in, nullptr, false);
-    if (j.is_discarded()) return false;
-
-    outUID = j.value("uid", 0u);
-    outType = TypeFromString(j.value("type", std::string()));
-    return outUID != 0;
 }
 
 std::vector<UID> ResourceManager::LoadMetaMeshes(const std::string& assetPath) {
@@ -192,26 +207,29 @@ UID ResourceManager::ImportFile(const std::string& assetPath) {
         return 0;
     }
 
-    // UID: en memoria o en su .meta
+    // UID y opciones: en memoria o en su .meta
+    MetaData meta;
+    const bool hasMeta = ReadMeta(assetPath, meta) && meta.type == type;
     UID uid = Find(assetPath);
-    if (uid == 0) {
-        Resource::Type metaType = Resource::Type::Unknown;
-        if (!LoadMeta(assetPath, uid, metaType) || metaType != type) uid = 0;
-    }
+    if (uid == 0 && hasMeta) uid = meta.uid;
 
     Resource* resource = GetResource(uid);
     const bool isNew = (resource == nullptr);
     if (isNew) resource = CreateNewResource(type, uid);
     if (!resource) return 0;
     resource->SetAssetsFile(assetPath);
+    if (isNew && hasMeta) ApplyMetaOptions(*resource, meta);
 
     // Convertir al formato de Library
     bool ok = false;
     std::vector<UID> meshUIDs;
     switch (type) {
-    case Resource::Type::Texture:
-        ok = ResourceTexture::ImportToLibrary(ToAbsolute(assetPath), resource->GetLibraryFile());
+    case Resource::Type::Texture: {
+        ResourceTexture& texture = static_cast<ResourceTexture&>(*resource);
+        ok = ResourceTexture::ImportToLibrary(ToAbsolute(assetPath), texture.GetLibraryFile(), texture.options);
+        if (ok) ok = texture.Reload();   // si ya se estaba usando, se ve el cambio al momento
         break;
+    }
     case Resource::Type::Model:
         ok = ImportModel(assetPath, *resource, meshUIDs);
         break;
@@ -240,7 +258,20 @@ bool ResourceManager::ReadMeta(const std::string& assetPath, MetaData& out) {
     if (j.contains("meshes") && j["meshes"].is_array()) {
         for (const json& v : j["meshes"]) out.meshes.push_back(v.is_number_unsigned() ? v.get<UID>() : 0);
     }
+    out.textureOptions = TextureImportOptions();
+    out.modelOptions = ModelImportOptions();
+    if (j.contains("options") && j["options"].is_object()) {
+        if (out.type == Resource::Type::Texture) TextureOptionsFromJson(j["options"], out.textureOptions);
+        if (out.type == Resource::Type::Model) ModelOptionsFromJson(j["options"], out.modelOptions);
+    }
     return out.uid != 0;
+}
+
+void ResourceManager::ApplyMetaOptions(Resource& resource, const MetaData& meta) {
+    if (resource.GetType() == Resource::Type::Texture)
+        static_cast<ResourceTexture&>(resource).options = meta.textureOptions;
+    else if (resource.GetType() == Resource::Type::Model)
+        static_cast<ResourceModel&>(resource).options = meta.modelOptions;
 }
 
 bool ResourceManager::IsUpToDate(const std::string& assetPath, const MetaData& meta) {
@@ -262,6 +293,7 @@ void ResourceManager::RegisterFromMeta(const std::string& assetPath, const MetaD
     Resource* resource = CreateNewResource(meta.type, meta.uid);
     if (!resource) return;
     resource->SetAssetsFile(assetPath);
+    ApplyMetaOptions(*resource, meta);
 
     for (UID mesh : meta.meshes) {
         if (mesh == 0 || GetResource(mesh)) continue;

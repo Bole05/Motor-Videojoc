@@ -170,7 +170,7 @@ bool Renderer::AddModel(const std::string& path) {
     auto obj = std::make_shared<GameObject>(fileName);
     obj->filePath = path;
     if (!rootNode.meshes.empty()) obj->mesh->SetMeshResources(rootNode.meshes);
-    const glm::mat4 normalize = glm::translate(glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / model.radius)),
+    const glm::mat4 normalize = glm::translate(glm::scale(glm::mat4(1.0f), glm::vec3(model.scale / model.radius)),
         -model.center);
     obj->transform->baseTransform = normalize * rootNode.transform;
     for (const auto& childNode : rootNode.children) {

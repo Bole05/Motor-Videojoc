@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Resource.h"
+#include "ResourceTexture.h"
+#include "ResourceModel.h"
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -18,10 +20,11 @@ public:
 
     static std::string ToRelative(const std::string& absolutePath);
 
-// Importa un asset (ruta relativa) a Library y crea su .meta. 0 si falla.
+    // Importa un asset (ruta relativa) a Library y crea su .meta. 0 si falla.
+    // Tambien sirve para reimportar con otras opciones.
     UID ImportFile(const std::string& assetPath);
 
-// Si el asset ya esta importado y al dia, solo lo registra
+    // Si el asset ya esta importado y al dia, solo lo registra
     UID ImportOrRegister(const std::string& assetPath);
 
     // UID del asset (0 si no esta)
@@ -75,14 +78,16 @@ private:
         Resource::Type type = Resource::Type::Unknown;
         long long modified = 0;
         std::vector<UID> meshes;
+        TextureImportOptions textureOptions;
+        ModelImportOptions modelOptions;
     };
+    static void ApplyMetaOptions(Resource& resource, const MetaData& meta);
     static bool ReadMeta(const std::string& assetPath, MetaData& out);
     static bool IsUpToDate(const std::string& assetPath, const MetaData& meta);
     void RegisterFromMeta(const std::string& assetPath, const MetaData& meta);
     void ScanAssets();
 
     bool SaveMeta(const Resource& resource, const std::vector<UID>& meshUIDs = {}) const;
-    static bool LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType);
     static std::vector<UID> LoadMetaMeshes(const std::string& assetPath);
 
     // Importa FBX/OBJ: .mesh por submalla, texturas y .model

@@ -8,6 +8,8 @@
 #include "Window.h"
 #include <cstdint>
 #include "UndoSystem.h"
+#include "ResourceTexture.h"
+#include "ResourceModel.h"
 
 class Renderer;
 class GameObject;
@@ -79,6 +81,7 @@ private:
     void DrawShaderEditor();
     void DrawAssetsPanel();
     void DrawAssetsFolder(const std::string& dir);
+    void DrawImportOptions();
     void DrawMeshResources(ComponentMesh& mesh);
     void DrawPlayControls();
     void CompileShaderFromEditor();
@@ -96,7 +99,13 @@ private:
     bool showShaderEditor = false;
     bool showAssets = true;
 
-    std::string playSnapshot;   // escena guardada al pulsar Play
+    std::string playSnapshot;
+
+    // Opciones de importado del asset seleccionado en el panel Assets
+    std::string selectedAsset;
+    std::string editedAsset;              // de cual se copiaron las opciones de abajo
+    TextureImportOptions editTextureOptions;
+    ModelImportOptions editModelOptions;   // escena guardada al pulsar Play
     std::string assetToDelete;
     bool openDeleteAssetPopup = false;
 
