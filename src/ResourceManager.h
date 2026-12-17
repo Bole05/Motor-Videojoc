@@ -17,6 +17,22 @@ public:
     // Ruta del fichero en Library/ que corresponde a un recurso
     static std::string GenLibraryPath(Resource::Type type, UID uid);
 
+// Importa un fichero de assets/ (ruta relativa, p.ej. "assets/Lenna.png"):
+// crea su fichero en Library/ y su .meta. Devuelve el UID (0 si falla).
+    UID ImportFile(const std::string& assetPath);
+
+    // UID del recurso que viene de ese fichero de assets/ (0 si no est¨¢ registrado)
+    UID Find(const std::string& assetPath) const;
+
+    // Tipo de recurso seg¨²n la extensi¨®n (.png -> Texture, .fbx -> Model...)
+    static Resource::Type TypeFromExtension(const std::string& path);
+
+    // "assets/Lenna.png" -> "C:/.../build/Debug/assets/Lenna.png"
+    static std::string ToAbsolute(const std::string& relativePath);
+
+    // "assets/Lenna.png" -> "assets/Lenna.png.meta"
+    static std::string MetaPath(const std::string& assetPath) { return assetPath + ".meta"; }
+
     // Crea un recurso vacío del tipo indicado (uid = 0 -> genera uno nuevo)
     Resource* CreateNewResource(Resource::Type type, UID uid = 0);
 
@@ -35,4 +51,8 @@ private:
     UID GenerateUID();
 
     std::unordered_map<UID, std::unique_ptr<Resource>> resources;
+
+    // Ficheros .meta (JSON junto al asset original)
+    bool SaveMeta(const Resource& resource) const;
+    static bool LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType); 
 };

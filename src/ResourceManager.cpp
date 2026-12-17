@@ -1,10 +1,45 @@
 #include "ResourceManager.h"
 #include "ResourceMesh.h"
 #include "ResourceTexture.h"
+#include "Log.h"
 #include <random>
 #include <filesystem>
 #include <SDL3/SDL.h>
-#include "Log.h"
+#include <nlohmann/json.hpp>
+#include <fstream>
+#include <algorithm>
+#include <cctype>
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+    // Tipo <-> texto, para escribirlo en el .meta
+    const char* TypeToString(Resource::Type type) {
+        switch (type) {
+        case Resource::Type::Texture: return "Texture";
+        case Resource::Type::Mesh:    return "Mesh";
+        case Resource::Type::Model:   return "Model";
+        default:                      return "Unknown";
+        }
+    }
+
+    Resource::Type TypeFromString(const std::string& s) {
+        if (s == "Texture") return Resource::Type::Texture;
+        if (s == "Mesh")    return Resource::Type::Mesh;
+        if (s == "Model")   return Resource::Type::Model;
+        return Resource::Type::Unknown;
+    }
+
+    // Fecha de ¨²ltima modificaci¨®n de un fichero (para saber si ha cambiado, fase 5)
+    long long FileTime(const std::string& absPath) {
+        std::error_code ec;
+        const auto t = fs::last_write_time(absPath, ec);
+        return ec ? 0 : static_cast<long long>(t.time_since_epoch().count());
+    }
+
+} // namespace
 
 std::string ResourceManager::GetBaseDir() {
     const char* base = SDL_GetBasePath();   // p.ej. "C:/.../build/Debug/"
@@ -72,4 +107,103 @@ void ResourceManager::ReleaseResource(UID uid) {
 Resource* ResourceManager::GetResource(UID uid) const {
     auto it = resources.find(uid);
     return it != resources.end() ? it->second.get() : nullptr;
+}
+
+Resource::Type ResourceManager::TypeFromExtension(const std::string& path) {
+    std::string ext = fs::path(path).extension().string();    // ".PNG", ".fbx"...
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" ||
+        ext == ".dds" || ext == ".bmp" || ext == ".tif" || ext == ".tiff")
+        return Resource::Type::Texture;
+    if (ext == ".fbx" || ext == ".obj")
+        return Resource::Type::Model;
+    return Resource::Type::Unknown;
+}
+
+std::string ResourceManager::ToAbsolute(const std::string& relativePath) {
+    if (fs::path(relativePath).is_absolute()) return relativePath;   // ya era absoluta
+    return GetBaseDir() + relativePath;
+}
+
+bool ResourceManager::SaveMeta(const Resource& resource) const {
+    json j;
+    j["uid"] = resource.GetUID();
+    j["type"] = TypeToString(resource.GetType());
+    j["modified"] = FileTime(ToAbsolute(resource.GetAssetsFile()));
+
+    const std::string metaFile = ToAbsolute(MetaPath(resource.GetAssetsFile()));
+    std::ofstream out(metaFile);
+    if (!out) {
+        LOG("Meta: no se puede escribir '%s'", metaFile.c_str());
+        return false;
+    }
+    out << j.dump(2);
+    return true;
+}
+
+bool ResourceManager::LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType) {
+    std::ifstream in(ToAbsolute(MetaPath(assetPath)));
+    if (!in) return false;                               // no tiene .meta: nunca se ha importado
+
+    const json j = json::parse(in, nullptr, false);
+    if (j.is_discarded()) return false;                  // .meta roto
+
+    outUID = j.value("uid", 0u);
+    outType = TypeFromString(j.value("type", std::string()));
+    return outUID != 0;
+}
+
+UID ResourceManager::Find(const std::string& assetPath) const {
+    for (const auto& [uid, resource] : resources) {
+        if (resource->GetAssetsFile() == assetPath) return uid;
+    }
+    return 0;
+}
+
+UID ResourceManager::ImportFile(const std::string& assetPath) {
+    // 1. ?Qu¨¦ tipo de fichero es?
+    const Resource::Type type = TypeFromExtension(assetPath);
+    if (type == Resource::Type::Unknown) {
+        LOG("Importar: tipo de fichero no soportado '%s'", assetPath.c_str());
+        return 0;
+    }
+    if (type == Resource::Type::Model) {
+        LOG("Importar: los modelos llegan en la fase 4b ('%s')", assetPath.c_str());
+        return 0;
+    }
+
+    // 2. ?Ya tiene UID? Primero en memoria; si no, en su .meta
+    UID uid = Find(assetPath);
+    if (uid == 0) {
+        Resource::Type metaType = Resource::Type::Unknown;
+        if (!LoadMeta(assetPath, uid, metaType) || metaType != type) uid = 0;
+    }
+
+    // 3. El recurso: se reutiliza si ya existe; si no, se crea (con el UID del .meta o uno nuevo)
+    Resource* resource = GetResource(uid);
+    const bool isNew = (resource == nullptr);
+    if (isNew) resource = CreateNewResource(type, uid);
+    if (!resource) return 0;
+    resource->SetAssetsFile(assetPath);
+
+    // 4. Convertir el original al formato propio de Library/
+    bool ok = false;
+    switch (type) {
+    case Resource::Type::Texture:
+        ok = ResourceTexture::ImportToLibrary(ToAbsolute(assetPath), resource->GetLibraryFile());
+        break;
+    default:
+        break;
+    }
+    if (!ok) {
+        if (isNew) resources.erase(resource->GetUID());   // no dejar un recurso a medias
+        return 0;
+    }
+
+    // 5. Guardar el .meta junto al original
+    SaveMeta(*resource);
+    LOG("Importado '%s' -> UID %u", assetPath.c_str(), resource->GetUID());
+    return resource->GetUID();
 }
