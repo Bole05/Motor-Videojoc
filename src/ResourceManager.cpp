@@ -50,12 +50,13 @@ std::string ResourceManager::GetBaseDir() {
 
 }
 
-void ResourceManager::Init() const {
+void ResourceManager::Init() {
     std::error_code ec;
     for (const char* folder : { "Library/Meshes", "Library/Textures", "Library/Models" }) {
         std::filesystem::create_directories(GetBaseDir() + folder, ec);
     }
     LOG("Library preparada en %sLibrary/", GetBaseDir().c_str());
+    ScanAssets();
 }
 
 std::string ResourceManager::GenLibraryPath(Resource::Type type, UID uid) {
@@ -227,4 +228,81 @@ UID ResourceManager::ImportFile(const std::string& assetPath) {
     SaveMeta(*resource, meshUIDs); 
     LOG("Importado '%s' -> UID %u", assetPath.c_str(), resource->GetUID());
     return resource->GetUID();
+}
+
+// ?????????????????????????????????????????????
+//  escanear assets/ al arrancar
+// ?????????????????????????????????????????????
+
+bool ResourceManager::ReadMeta(const std::string& assetPath, MetaData& out) {
+    std::ifstream in(ToAbsolute(MetaPath(assetPath)));
+    if (!in) return false;                               // no tiene .meta
+    const json j = json::parse(in, nullptr, false);
+    if (j.is_discarded()) return false;                  // .meta roto
+
+    out.uid = j.value("uid", 0u);
+    out.type = TypeFromString(j.value("type", std::string()));
+    out.modified = j.value("modified", 0LL);
+    out.meshes.clear();
+    if (j.contains("meshes") && j["meshes"].is_array()) {
+        for (const json& v : j["meshes"]) out.meshes.push_back(v.is_number_unsigned() ? v.get<UID>() : 0);
+    }
+    return out.uid != 0;
+}
+
+bool ResourceManager::IsUpToDate(const std::string& assetPath, const MetaData& meta) {
+    // 1. ¿Se ha modificado el original desde que se importó?
+    if (meta.modified != FileTime(ToAbsolute(assetPath))) return false;
+
+    // 2. ¿Siguen existiendo sus ficheros en Library/? (el suyo y, si es un modelo, sus mallas)
+    std::error_code ec;
+    if (!fs::exists(GenLibraryPath(meta.type, meta.uid), ec)) return false;
+    for (UID mesh : meta.meshes) {
+        if (mesh != 0 && !fs::exists(GenLibraryPath(Resource::Type::Mesh, mesh), ec)) return false;
+    }
+    return true;
+}
+
+void ResourceManager::RegisterFromMeta(const std::string& assetPath, const MetaData& meta) {
+    if (GetResource(meta.uid)) return;                   // ya registrado
+
+    // Se crea el recurso con su UID, pero NO se carga: se cargará cuando alguien lo pida
+    Resource* resource = CreateNewResource(meta.type, meta.uid);
+    if (!resource) return;
+    resource->SetAssetsFile(assetPath);
+
+    // Las submallas de un modelo también se registran (sus UIDs están en el .meta del modelo)
+    for (UID mesh : meta.meshes) {
+        if (mesh == 0 || GetResource(mesh)) continue;
+        if (Resource* m = CreateNewResource(Resource::Type::Mesh, mesh)) m->SetAssetsFile(assetPath);
+    }
+}
+
+UID ResourceManager::ImportOrRegister(const std::string& assetPath) {
+    if (const UID uid = Find(assetPath)) return uid;     // ya está en el mapa (en esta sesión)
+
+    MetaData meta;
+    if (ReadMeta(assetPath, meta) && meta.type == TypeFromExtension(assetPath) && IsUpToDate(assetPath, meta)) {
+        RegisterFromMeta(assetPath, meta);               // importado y al día: solo registrar
+        return meta.uid;
+    }
+    return ImportFile(assetPath);                        // nuevo, modificado o falta en Library
+}
+
+void ResourceManager::ScanAssets() {
+    const fs::path assetsDir = fs::path(GetBaseDir()) / "assets";
+    std::error_code ec;
+    if (!fs::is_directory(assetsDir, ec)) {
+        LOG("Assets: no existe la carpeta '%s'", assetsDir.generic_string().c_str());
+        return;
+    }
+
+    for (auto it = fs::recursive_directory_iterator(assetsDir, ec);
+        !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::string relative = ToRelative(it->path().generic_string());
+        if (TypeFromExtension(relative) == Resource::Type::Unknown) continue;   // .meta, shaders, .max...
+        ImportOrRegister(relative);
+    }
+    LOG("Assets escaneados: %zu recursos registrados", resources.size());
 }

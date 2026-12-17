@@ -57,17 +57,7 @@ bool Engine::Init() {
 
     lastTime = SDL_GetTicks();
     
-    // ---- PRUEBA FASE 4b (borrar después) ----
-    {
-        ResourceManager& rm = renderer.resources;
-        const UID id = rm.ImportFile("assets/BakerHouse.fbx");
-        auto* model = static_cast<ResourceModel*>(rm.RequestResource(id));
-        if (model) {
-            LOG("Prueba modelo: UID %u, raiz '%s' con %zu hijos, radio %.2f",
-                id, model->root.name.c_str(), model->root.children.size(), model->radius);
-            rm.ReleaseResource(id);
-        }
-    }
+
     return true;
 }
 

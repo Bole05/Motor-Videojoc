@@ -12,7 +12,7 @@
 class ResourceManager {
 public:
     // Crea las carpetas de Library/ si no existen (llamar al arrancar)
-    void Init() const;
+    void Init();
 
     // Carpeta del ejecutable, terminada en '/' (ah¨ª est¨¢n assets/ y Library/)
     static std::string GetBaseDir();
@@ -25,6 +25,10 @@ public:
 // Importa un fichero de assets/ (ruta relativa, p.ej. "assets/Lenna.png"):
 // crea su fichero en Library/ y su .meta. Devuelve el UID (0 si falla).
     UID ImportFile(const std::string& assetPath);
+
+// Igual que ImportFile, pero si el asset ya está importado y al día, solo lo registra
+// (sin convertir nada). Es lo que se usa al arrancar.
+    UID ImportOrRegister(const std::string& assetPath);
 
     // UID del recurso que viene de ese fichero de assets/ (0 si no est¨¢ registrado)
     UID Find(const std::string& assetPath) const;
@@ -56,6 +60,18 @@ private:
     UID GenerateUID();
 
     std::unordered_map<UID, std::unique_ptr<Resource>> resources;
+    
+    // escanear assets/ al arrancar
+    struct MetaData {                  // todo lo que hay en un .meta
+        UID uid = 0;
+        Resource::Type type = Resource::Type::Unknown;
+        long long modified = 0;
+        std::vector<UID> meshes;       // solo modelos
+    };
+    static bool ReadMeta(const std::string& assetPath, MetaData& out);
+    static bool IsUpToDate(const std::string& assetPath, const MetaData& meta);   // ¿Library está al día?
+    void RegisterFromMeta(const std::string& assetPath, const MetaData& meta);   // crear sin cargar
+    void ScanAssets();
 
     // (meshUIDs: solo para modelos, los UIDs de sus submallas)
     bool SaveMeta(const Resource& resource, const std::vector<UID>& meshUIDs = {}) const;

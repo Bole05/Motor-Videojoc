@@ -217,7 +217,7 @@ bool ResourceManager::ImportModel(const std::string& assetPath, Resource& resour
         }
         const std::string relative = ToRelative(found);
         auto it = importedImages.find(relative);
-        if (it == importedImages.end()) it = importedImages.emplace(relative, ImportFile(relative)).first;
+        if (it == importedImages.end()) it = importedImages.emplace(relative, ImportOrRegister(relative)).first;
         materialTextures[i] = it->second;
     }
 
