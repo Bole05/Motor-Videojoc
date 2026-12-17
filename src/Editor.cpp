@@ -137,6 +137,7 @@ void Editor::SelectByUID(uint32_t uid) {
 }
 
 void Editor::Undo() {
+    if (!IsEditing()) return;
     uint32_t selected = SelectedUID();
     if (undo.Undo(renderer.objects, selected)) {
         SelectByUID(selected);
@@ -147,6 +148,7 @@ void Editor::Undo() {
 }
 
 void Editor::Redo() {
+    if (!IsEditing()) return;
     uint32_t selected = SelectedUID();
     if (undo.Redo(renderer.objects, selected)) {
         SelectByUID(selected);
@@ -165,6 +167,13 @@ void Editor::UpdateUndoHistory() {
     const bool anyItemActive = ImGui::IsAnyItemActive();
     if (anyItemActive || sceneChanged) renderer.MarkOctreeDirty();
 
+    // En Play no se guarda historial: Stop vuelve al estado de antes
+    if (!IsEditing()) {
+        sceneChanged = false;
+        wasItemActive = anyItemActive;
+        return;
+    }
+
     if (!anyItemActive) {
         if (wasItemActive || sceneChanged) {
             // Se ha soltado un control o hubo un cambio: foto
@@ -176,6 +185,90 @@ void Editor::UpdateUndoHistory() {
         }
     }
     wasItemActive = anyItemActive;
+}
+
+// ─────────────────────────────────────────────
+//  Play / Pausa / Stop
+// ─────────────────────────────────────────────
+
+bool Editor::IsEditing() const {
+    return renderer.playState == Renderer::PlayState::Edit;
+}
+
+void Editor::Play() {
+    if (renderer.playState == Renderer::PlayState::Pause) {   // reanudar
+        renderer.playState = Renderer::PlayState::Play;
+        LOG("Play: reanudado");
+        return;
+    }
+    if (!IsEditing()) return;
+    playSnapshot = SceneSerializer::ToString(renderer.objects);
+    renderer.gameTime = 0.0f;
+    renderer.playState = Renderer::PlayState::Play;
+    LOG("Play: simulacion iniciada");
+}
+
+void Editor::Pause() {
+    if (renderer.playState != Renderer::PlayState::Play) return;
+    renderer.playState = Renderer::PlayState::Pause;
+    LOG("Pausa (%.2f s)", renderer.gameTime);
+}
+
+void Editor::Stop() {
+    if (IsEditing()) return;
+    const uint32_t selected = SelectedUID();
+    SceneResourceCache& cache = undo.GetCache();
+    SceneSerializer::CollectResources(renderer.objects, cache);
+    SceneSerializer::SceneList restored;
+    if (SceneSerializer::FromString(playSnapshot, restored, cache)) {
+        renderer.objects = std::move(restored);
+        SelectByUID(selected);
+    }
+    playSnapshot.clear();
+    renderer.playState = Renderer::PlayState::Edit;
+    renderer.gameTime = 0.0f;
+    renderer.MarkOctreeDirty();
+    sceneChanged = false;
+    LOG("Stop: escena restaurada");
+}
+
+// Botones en el centro de la barra de menu
+void Editor::DrawPlayControls() {
+    // Estado al empezar: Begin/EndDisabled y Push/PopStyleColor tienen que ir siempre en pareja
+    const bool playing = renderer.playState == Renderer::PlayState::Play;
+    const bool paused = renderer.playState == Renderer::PlayState::Pause;
+    const bool editing = !playing && !paused;
+    const ImVec4 activeColor(0.2f, 0.55f, 0.3f, 1.0f);
+
+    ImGui::SetCursorPosX((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() * 0.5f - 150.0f));
+
+    if (playing) ImGui::PushStyleColor(ImGuiCol_Button, activeColor);
+    if (ImGui::SmallButton(paused ? "Reanudar" : "Play") && !playing) Play();
+    if (playing) ImGui::PopStyleColor();
+
+    ImGui::SameLine();
+    if (paused) ImGui::PushStyleColor(ImGuiCol_Button, activeColor);
+    if (editing) ImGui::BeginDisabled();
+    if (ImGui::SmallButton("Pausa")) Pause();
+    if (editing) ImGui::EndDisabled();
+    if (paused) ImGui::PopStyleColor();
+
+    ImGui::SameLine();
+    if (editing) ImGui::BeginDisabled();
+    if (ImGui::SmallButton("Stop")) Stop();
+    if (editing) ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(70.0f);
+    ImGui::SliderFloat("##escalaTiempo", &renderer.timeScale, 0.1f, 4.0f, "x%.1f");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Velocidad de la simulacion");
+
+    ImGui::SameLine();
+    if (renderer.playState == Renderer::PlayState::Edit)
+        ImGui::TextDisabled("Editando");
+    else
+        ImGui::TextColored(playing ? ImVec4(0.4f, 1.0f, 0.5f, 1.0f) : ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+                           "%s %.1f s", playing ? "Jugando" : "En pausa", renderer.gameTime);
 }
 
 void Editor::EndFrame() {
@@ -833,17 +926,21 @@ void Editor::DrawMainMenuBar(Window& window) {
         if (ImGui::MenuItem("Cargar Modelo (FBX/OBJ)...")) {
             showLoadModal = true;
         }
-        if (ImGui::MenuItem("Limpiar Escena")) {
+        // En Play no: Stop volveria a la escena de antes y se perderia lo cargado
+        const bool editing = IsEditing();
+        const std::string scenePath = ResourceManager::ToAbsolute("assets/Scenes/Escena.scene");
+        if (ImGui::MenuItem("Limpiar Escena", nullptr, false, editing)) {
             renderer.ClearScene();
+            MarkSceneChanged();
         }
-        if (ImGui::MenuItem("Guardar Escena")) {
-            SceneSerializer::SaveToFile("assets/Scenes/Escena.scene", renderer.objects);
+        if (ImGui::MenuItem("Guardar Escena", nullptr, false, editing)) {
+            SceneSerializer::SaveToFile(scenePath, renderer.objects);
         }
-        if (ImGui::MenuItem("Cargar Escena")) {
+        if (ImGui::MenuItem("Cargar Escena", nullptr, false, editing)) {
             SceneSerializer::SceneList loaded;
             SceneResourceCache& cache = undo.GetCache();
             SceneSerializer::CollectResources(renderer.objects, cache);
-            if (SceneSerializer::LoadFromFile("assets/Scenes/Escena.scene", loaded, cache)) {
+            if (SceneSerializer::LoadFromFile(scenePath, loaded, cache)) {
                 renderer.objects = std::move(loaded);
                 renderer.selectedObject.reset();
                 renderer.MarkOctreeDirty();
@@ -984,6 +1081,8 @@ void Editor::DrawMainMenuBar(Window& window) {
         ImGui::EndMenu();
     }
 
+    DrawPlayControls();
+
     (void)window;
     ImGui::EndMainMenuBar();
 }
@@ -1000,6 +1099,16 @@ void Editor::DrawUI(Window& window) {
     if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F1, false)) {
         renderer.debugMode = !renderer.debugMode;
         LOG("Modo Debug %s", renderer.debugMode ? "activado" : "desactivado");
+    }
+
+    // Ctrl+P = Play / Stop, Ctrl+Shift+P = Pausa
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.WantTextInput && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+        if (io.KeyShift) {
+            if (renderer.playState == Renderer::PlayState::Play) Pause(); else Play();
+        }
+        else if (IsEditing()) Play();
+        else Stop();
     }
 
     // 1. Barra de Menú Principal Superior (File / GameObject / Geometrias Basicas / View / Debug / Help)
@@ -1340,7 +1449,7 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         // Clic derecho: borrar
         if (ImGui::BeginPopupContextItem()) {
             const bool inUse = rm.IsAssetInUse(relative);
-            if (ImGui::MenuItem("Borrar asset", nullptr, false, !inUse)) {
+            if (ImGui::MenuItem("Borrar asset", nullptr, false, !inUse && IsEditing())) {
                 assetToDelete = relative;
                 openDeleteAssetPopup = true;
             }

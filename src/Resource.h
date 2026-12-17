@@ -22,7 +22,7 @@ public:
     // Rutas del asset original y del fichero en Library
     const std::string& GetAssetsFile()  const { return assetsFile; }
     const std::string& GetLibraryFile() const { return libraryFile; }
-    //Convertir en el formato necesario para la memória
+    //Convertir en el formato necesario para la memoria
     void SetAssetsFile(const std::string& p) { assetsFile = p; }
     void SetLibraryFile(const std::string& p) { libraryFile = p; }
 

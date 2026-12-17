@@ -56,6 +56,12 @@ public:
     void OnFileDragEnd() { isDraggingFile = false; }
 
     // Deshacer / rehacer (Ctrl+Z / Ctrl+Y)
+    // Play / Pausa / Stop (Stop recupera la escena de antes de Play)
+    void Play();
+    void Pause();
+    void Stop();
+    bool IsEditing() const;
+
     void Undo();
     void Redo();
     // Cambio hecho fuera de ImGui (teclas, ficheros soltados...)
@@ -74,6 +80,7 @@ private:
     void DrawAssetsPanel();
     void DrawAssetsFolder(const std::string& dir);
     void DrawMeshResources(ComponentMesh& mesh);
+    void DrawPlayControls();
     void CompileShaderFromEditor();
     void CopyShaderSourcesToEditor();
 
@@ -88,6 +95,8 @@ private:
     bool showAbout = false;
     bool showShaderEditor = false;
     bool showAssets = true;
+
+    std::string playSnapshot;   // escena guardada al pulsar Play
     std::string assetToDelete;
     bool openDeleteAssetPopup = false;
 

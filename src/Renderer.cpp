@@ -108,8 +108,11 @@ void Renderer::Update(float deltaTime, bool keyboardFree) {
         }
     }
 
-    // Actualizar los GameObjects (cada uno actualiza sus componentes y sus hijos)
-    for (const auto& obj : objects) obj->Update(deltaTime);
+    // Los GameObjects solo se actualizan en Play
+    if (playState != PlayState::Play) return;
+    const float gameDelta = deltaTime * timeScale;
+    gameTime += gameDelta;
+    for (const auto& obj : objects) obj->Update(gameDelta);
 
     // Si algo gira solo, el octree se rehace
     std::function<bool(const std::shared_ptr<GameObject>&)> anyMoving = [&](const std::shared_ptr<GameObject>& obj) {
@@ -912,7 +915,9 @@ void Renderer::RenderSelectionHighlight(const glm::mat4& view) {
 void Renderer::RenderHighlightNode(const GameObject* obj, const glm::mat4& world, const glm::mat4& view, int pass) {
     if (!obj || !obj->visible) return;
 
-    if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty()) {
+    // Lo descartado por el frustum culling tampoco se resalta
+    if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty() &&
+        !IsOutsideFrustum(*obj)) {
         glMatrixMode(GL_MODELVIEW);
         glPushMatrix();
         glLoadMatrixf(glm::value_ptr(view * world));

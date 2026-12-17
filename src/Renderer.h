@@ -30,6 +30,12 @@ public:
     // keyboardFree = false si el usuario está escribiendo en un campo de texto del editor.
     void Update(float deltaTime, bool keyboardFree);
 
+    // Simulacion: los GameObjects solo se actualizan en Play
+    enum class PlayState { Edit, Play, Pause };
+    PlayState playState = PlayState::Edit;
+    float gameTime = 0.0f;     // segundos de juego desde Play
+    float timeScale = 1.0f;
+
     // Dibuja la escena 3D (la interfaz del editor se dibuja después, encima)
     void Render(const Window& window);
 
