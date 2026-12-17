@@ -55,12 +55,17 @@ public:
     Resource* GetResource(UID uid) const;
 
     // Libera todos los recursos (llamar antes de destruir el contexto de OpenGL)
-    void CleanUp() { resources.clear(); }
+    void CleanUp() { resources.clear(); instance = nullptr; }
+
+    // El ResourceManager del motor (lo pone Init). Para las clases que no tienen acceso al
+    // Renderer, como Geometria. nullptr antes de Init o después de CleanUp.
+    static ResourceManager* Instance() { return instance; }
 private:
     UID GenerateUID();
 
     std::unordered_map<UID, std::unique_ptr<Resource>> resources;
-    
+    static inline ResourceManager* instance = nullptr;
+
     // escanear assets/ al arrancar
     struct MetaData {                  // todo lo que hay en un .meta
         UID uid = 0;

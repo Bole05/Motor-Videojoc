@@ -4,6 +4,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include "Component.h"
+#include "ResourceModel.h"
 
 class Geometria;
 
@@ -22,6 +23,10 @@ public:
     unsigned int GetTriangleCount() const;
 
     void CopyFrom(const ComponentMesh& other);
+    // Fase 6: usa estas mallas y texturas del ResourceManager (por UID).
+   // Crea una Geometria propia que pide los recursos (contador +1) y los suelta al destruirse.
+    bool SetMeshResources(const std::vector<ModelMeshRef>& refs);
+    std::vector<ModelMeshRef> resourceRefs;   // vacío = la malla no viene de recursos (primitiva...)
 
     std::shared_ptr<Geometria> geometry;     // nullptr = GameObject vacío (sin malla)
     std::vector<unsigned int> meshIndices;

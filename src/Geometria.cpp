@@ -1,5 +1,8 @@
 #include "Geometria.h"
 #include "Log.h"
+#include "ResourceManager.h"
+#include "ResourceMesh.h"
+#include "ResourceTexture.h"
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -852,6 +855,17 @@ bool Geometria::CreatePrimitive(PrimitiveType type) {
 }
 
 void Geometria::CleanUp() {
+
+	//si los datos son del ResourceManager, no se borran: solo se sueltan los recursos
+	if (fromResources) {
+		if (ResourceManager* rm = ResourceManager::Instance()) {
+			for (UID uid : requestedResources) rm->ReleaseResource(uid);
+		}
+		requestedResources.clear();
+		meshes.clear();   // así el bucle de abajo no borra buffers que no son nuestros
+		fromResources = false;
+	}
+
 	for (auto& mesh : meshes) {
 		if (mesh.id_vertex != 0) {
 			glDeleteBuffers(1, &mesh.id_vertex);
@@ -891,4 +905,79 @@ void Geometria::CleanUp() {
 	isPrimitive = false;
 	// (Antes aquí se llamaba a aiDetachAllLogStreams(), pero eso desconectaba el log de Assimp
 	//  cada vez que se cargaba un modelo. Ahora se hace una sola vez en DebugShutdown.)
+}
+
+// ─────────────────────────────────────────────
+//  geometría hecha con recursos
+// ─────────────────────────────────────────────
+
+bool Geometria::LoadFromResources(const std::vector<ModelMeshRef>& refs) {
+	CleanUp();
+	ResourceManager* rm = ResourceManager::Instance();
+	if (!rm) return false;
+	fromResources = true;
+
+	glm::vec3 minV(FLT_MAX), maxV(-FLT_MAX);
+	for (const ModelMeshRef& ref : refs) {
+		// 1. La malla: RequestResource la carga del .mesh si nadie la usaba (contador +1)
+		Resource* res = rm->RequestResource(ref.mesh);
+		if (!res || res->GetType() != Resource::Type::Mesh) {
+			if (res) rm->ReleaseResource(ref.mesh);
+			LOG("Geometria: no se encuentra la malla %u", ref.mesh);
+			continue;
+		}
+		requestedResources.push_back(ref.mesh);
+		ResourceMesh* rmesh = static_cast<ResourceMesh*>(res);
+
+		// 2. Un Mesh que APUNTA a los datos del recurso (no los copia)
+		Mesh mesh;
+		mesh.id_vertex = rmesh->vboVertices;
+		mesh.id_normal = rmesh->vboNormals;
+		mesh.id_texcoord = rmesh->vboTexCoords;
+		mesh.id_index = rmesh->ebo;
+		mesh.num_vertex = rmesh->GetVertexCount();
+		mesh.num_index = rmesh->GetIndexCount();
+		mesh.vertex = rmesh->vertices.data();                              // para el raycast
+		mesh.normal = rmesh->HasNormals() ? rmesh->normals.data() : nullptr;
+		mesh.texcoord = rmesh->HasTexCoords() ? rmesh->texCoords.data() : nullptr;
+		mesh.index = rmesh->indices.data();
+		mesh.normalsFromFile = rmesh->HasNormals();
+		mesh.aabbMin = rmesh->aabbMin;
+		mesh.aabbMax = rmesh->aabbMax;
+
+		// 3. Su textura: un "material" propio por cada submalla
+		MaterialTexture material;
+		if (ref.texture != 0) {
+			Resource* tres = rm->RequestResource(ref.texture);
+			if (tres && tres->GetType() == Resource::Type::Texture) {
+				requestedResources.push_back(ref.texture);
+				Texture& tex = static_cast<ResourceTexture*>(tres)->GetTexture();
+				// shared_ptr que NO es dueño de la textura (es del ResourceTexture): no la borrará
+				material.texture = std::shared_ptr<Texture>(std::shared_ptr<Texture>(), &tex);
+				material.resolvedPath = tres->GetAssetsFile();
+				material.requestedPath = material.resolvedPath;
+			}
+			else if (tres) {
+				rm->ReleaseResource(ref.texture);
+			}
+		}
+		mesh.materialIndex = (unsigned int)materials.size();
+		materials.push_back(material);
+
+		if (mesh.id_texcoord != 0) hasUVs = true;
+		totalVertices += mesh.num_vertex;
+		totalTriangles += mesh.num_index / 3;
+		minV = glm::min(minV, mesh.aabbMin);
+		maxV = glm::max(maxV, mesh.aabbMax);
+		if (filePath.empty()) filePath = res->GetAssetsFile();   // p.ej. "assets/BakerHouse.fbx"
+		meshes.push_back(mesh);
+	}
+
+	hasLoaded = !meshes.empty();
+	if (hasLoaded) {
+		meshCenter = (minV + maxV) * 0.5f;
+		meshRadius = glm::length(maxV - meshCenter);
+		if (meshRadius < 0.0001f) meshRadius = 1.0f;
+	}
+	return hasLoaded;
 }

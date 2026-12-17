@@ -1,5 +1,3 @@
-// Importador de modelos (FBX / OBJ): es una función de ResourceManager,
-// pero va en su propio fichero porque es larga y es la única que usa Assimp.
 #include "ResourceManager.h"
 #include "ResourceMesh.h"
 #include "ResourceModel.h"
