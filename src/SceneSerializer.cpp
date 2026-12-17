@@ -2,6 +2,7 @@
 #include "GameObject.h"
 #include "Geometria.h"
 #include "Texture.h"
+#include "ResourceModel.h"
 #include "Log.h"
 #include <unordered_map>
 #include <SDL3/SDL.h>
@@ -90,8 +91,23 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
 
         // Mesh: sólo DE DÓNDE sale la malla, no los vértices
         json m;
-        m["source"] = obj.mesh->geometry ? MakeRelativePath(obj.mesh->geometry->GetFilePath()) : "";
-        m["meshIndices"] = obj.mesh->meshIndices;
+
+        if (!obj.mesh->resourceRefs.empty()) {
+            // la malla viene de recursos -> se guardan sus UIDs (malla + textura)
+            json refs = json::array();
+            for (const ModelMeshRef& ref : obj.mesh->resourceRefs) {
+                json r;
+                r["mesh"] = ref.mesh;
+                r["texture"] = ref.texture;
+                refs.push_back(r);
+            }
+            m["resources"] = refs;
+        }
+        else {
+            m["source"] = obj.mesh->geometry ? MakeRelativePath(obj.mesh->geometry->GetFilePath()) : "";
+            m["meshIndices"] = obj.mesh->meshIndices;
+        }
+
         m["color"] = Vec3ToJson(obj.mesh->color);
         m["wireframe"] = obj.mesh->wireframe;
         j["mesh"] = m;
@@ -176,6 +192,13 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
             obj->mesh->wireframe = m.value("wireframe", false);
 
             const std::string source = m.value("source", std::string());
+            if (m.contains("resources") && m["resources"].is_array() && !m["resources"].empty()) {
+                // mallas y texturas por UID -> las da el ResourceManager
+                std::vector<ModelMeshRef> refs;
+                for (const auto& r : m["resources"]) refs.push_back({ r.value("mesh", 0u), r.value("texture", 0u) });
+                obj->mesh->SetMeshResources(refs);
+            }
+
             if (!source.empty()) {
                 obj->mesh->geometry = GetGeometry(source, cache);
                 if (obj->mesh->geometry && m.contains("meshIndices")) {
@@ -293,7 +316,7 @@ bool SceneSerializer::FromString(const std::string& text, SceneList& outScene, S
 
 void SceneSerializer::CollectResources(const SceneList& scene, SceneResourceCache& cache) {
     for (const auto& obj : scene) {
-        if (obj->mesh->geometry) {
+        if (obj->mesh->geometry && !obj->mesh->geometry->IsFromResources()) {   // las de recursos no van a la caché
             cache.geometries.emplace(MakeRelativePath(obj->mesh->geometry->GetFilePath()),
                 obj->mesh->geometry);
         }

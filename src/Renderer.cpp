@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <cfloat>
 #include "Log.h"
+#include "ResourceModel.h"
 
 // Segundos desde que arrancó SDL (para animaciones: pulso de la selección, uTime del shader)
 static float GetTimeSeconds() { return (float)SDL_GetTicks() / 1000.0f; }
@@ -110,19 +111,19 @@ void Renderer::Update(float deltaTime, bool keyboardFree) {
 // Crea un GameObject para un nodo del FBX y, recursivamente, para todos sus hijos.
 // La matriz local del nodo se pasa a Posición / Rotación / Escala del Transform, para que
 // se pueda editar desde el Inspector igual que cualquier objeto.
-static std::shared_ptr<GameObject> CreateNodeObject(const ModelNode& node, const std::shared_ptr<Geometria>& geom,
-                                                    const std::string& path, GameObject* parent) {
+// Fase 6: las mallas y texturas vienen del ResourceManager (por UID), no del FBX.
+static std::shared_ptr<GameObject> CreateNodeObject(const ModelNodeData& node, const std::string& path,
+    GameObject* parent) {
     auto obj = std::make_shared<GameObject>(node.name, parent);
     obj->filePath = path;
-    obj->mesh->geometry = geom;
-    obj->mesh->meshIndices = node.meshes;
+    if (!node.meshes.empty()) obj->mesh->SetMeshResources(node.meshes);
     if (!obj->transform->SetFromMatrix(node.transform)) {
         obj->transform->baseTransform = node.transform; // No se pudo descomponer: se usa la matriz tal cual
     }
 
     obj->children.reserve(node.children.size());
     for (const auto& childNode : node.children) {
-        obj->children.push_back(CreateNodeObject(childNode, geom, path, obj.get()));
+        obj->children.push_back(CreateNodeObject(childNode, path, obj.get()));
     }
     return obj;
 }
@@ -135,23 +136,32 @@ bool Renderer::AddModel(const std::string& path) {
         fileName = fileName.substr(lastSlash + 1);
     }
 
-    auto geom = std::make_shared<Geometria>();
-    if (!geom->Load(path)) {
+    // 1. El modelo como recurso: se importa si hace falta (o solo se registra si ya está en Library)
+    const UID modelUID = resources.ImportOrRegister(ResourceManager::ToRelative(path));
+    Resource* res = resources.RequestResource(modelUID);   // lee el .model (no el FBX)
+    if (!res || res->GetType() != Resource::Type::Model) {
+        if (res) resources.ReleaseResource(modelUID);
         LOG("Error al cargar modelo desde: %s", path.c_str());
         return false;
     }
+    const ResourceModel& model = static_cast<const ResourceModel&>(*res);
+    const ModelNodeData& rootNode = model.root;
 
-    // Objeto raíz con el nombre del fichero. Su baseTransform centra y escala el modelo
-    // entero; debajo cuelgan los nodos del FBX (p.ej. Baker_house y Chimney).
-    const ModelNode& rootNode = geom->GetRootNode();
+    // 2. Objeto raíz con el nombre del fichero. Su baseTransform centra y escala el modelo
+    //    entero (con el centro y el radio guardados en el .model); debajo cuelgan sus nodos.
     auto obj = std::make_shared<GameObject>(fileName);
     obj->filePath = path;
-    obj->mesh->geometry = geom;
-    obj->mesh->meshIndices = rootNode.meshes;
-    obj->transform->baseTransform = geom->GetNormalizeMatrix() * rootNode.transform;
+    if (!rootNode.meshes.empty()) obj->mesh->SetMeshResources(rootNode.meshes);
+    const glm::mat4 normalize = glm::translate(glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / model.radius)),
+        -model.center);
+    obj->transform->baseTransform = normalize * rootNode.transform;
     for (const auto& childNode : rootNode.children) {
-        obj->children.push_back(CreateNodeObject(childNode, geom, path, obj.get()));
+        obj->children.push_back(CreateNodeObject(childNode, path, obj.get()));
     }
+
+    // 3. El árbol del modelo ya está copiado en los GameObjects: se suelta el .model
+    //    (las mallas y texturas siguen pedidas por cada GameObject)
+    resources.ReleaseResource(modelUID);
 
     // Si ya hay otros objetos en la escena, colocarlo ligeramente al lado
     if (!objects.empty()) {
