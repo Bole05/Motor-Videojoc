@@ -277,3 +277,26 @@ bool ResourceManager::ImportModel(const std::string& assetPath, Resource& resour
         created.size(), importedImages.size());
     return ok;
 }
+
+// ?????????????????????????????????????????????
+// texturas que usa un modelo (para copiarlas a assets/ junto a él)
+// ?????????????????????????????????????????????
+
+std::vector<std::string> ResourceManager::FindModelTextures(const std::string& absModelPath) {
+    std::vector<std::string> found;
+    const aiScene* scene = aiImportFile(absModelPath.c_str(), 0);   // sin post-proceso: solo miramos los materiales
+    if (!scene) return found;
+
+    for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {
+        aiString texPath;
+        const aiMaterial* mat = scene->mMaterials[i];
+        if (aiGetMaterialTexture(mat, aiTextureType_DIFFUSE, 0, &texPath) != AI_SUCCESS &&
+            aiGetMaterialTexture(mat, aiTextureType_BASE_COLOR, 0, &texPath) != AI_SUCCESS) continue;
+        if (texPath.length == 0 || scene->GetEmbeddedTexture(texPath.C_Str())) continue;   // embebida: no hay fichero
+
+        const std::string path = ResolveTexturePath(texPath.C_Str(), absModelPath);   // la misma búsqueda que al importar
+        if (!path.empty() && std::find(found.begin(), found.end(), path) == found.end()) found.push_back(path);
+    }
+    aiReleaseImport(scene);
+    return found;
+}

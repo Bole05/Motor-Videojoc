@@ -307,3 +307,87 @@ void ResourceManager::ScanAssets() {
     }
     LOG("Assets escaneados: %zu recursos registrados", resources.size());
 }
+
+// ?????????????????????????????????????????????
+//  borrar assets
+// ?????????????????????????????????????????????
+
+std::vector<UID> ResourceManager::ResourcesOfAsset(const std::string& assetPath) const {
+    std::vector<UID> uids;
+    for (const auto& [uid, resource] : resources) {
+        if (resource->GetAssetsFile() == assetPath) uids.push_back(uid);   // sin filtrar por tipo: tambien las submallas
+    }
+    return uids;
+}
+
+bool ResourceManager::IsAssetInUse(const std::string& assetPath) const {
+    for (UID uid : ResourcesOfAsset(assetPath)) {
+        if (resources.at(uid)->GetReferenceCount() > 0) return true;
+    }
+    return false;
+}
+
+bool ResourceManager::DeleteAsset(const std::string& assetPath) {
+    if (IsAssetInUse(assetPath)) {
+        LOG("No se puede borrar '%s': se esta usando en la escena", assetPath.c_str());
+        return false;
+    }
+
+    std::error_code ec;
+    // 1. Library: el fichero propio de cada recurso (.dds / .mesh / .model) y el recurso del mapa
+    for (UID uid : ResourcesOfAsset(assetPath)) {
+        fs::remove(resources[uid]->GetLibraryFile(), ec);
+        resources.erase(uid);   // contador 0: nadie tiene un puntero a este recurso
+    }
+    // 2. El .meta y el fichero original de assets/
+    fs::remove(ToAbsolute(MetaPath(assetPath)), ec);
+    const bool removed = fs::remove(ToAbsolute(assetPath), ec);
+
+    LOG("Asset borrado: '%s' (%s)", assetPath.c_str(), removed ? "ok" : "no se encontro el fichero");
+    return removed;
+}
+
+// ?????????????????????????????????????????????
+//  importar ficheros de fuera
+// ?????????????????????????????????????????????
+
+// Copia un fichero de fuera a assets/ con el mismo nombre. Devuelve su ruta relativa ("assets/x.png").
+// Si ya hay uno con ese nombre, no se copia: se usa el que hay.
+std::string ResourceManager::CopyIntoAssets(const std::string& sourcePath) const {
+    const std::string relative = "assets/" + fs::path(sourcePath).filename().generic_string();
+    const std::string dest = ToAbsolute(relative);
+    std::error_code ec;
+    if (fs::exists(dest, ec)) {
+        LOG("'%s' ya existe en assets/: se usa el que hay", relative.c_str());
+        return relative;
+    }
+    fs::copy_file(sourcePath, dest, ec);
+    if (ec) {
+        LOG("No se ha podido copiar '%s' a assets/: %s", sourcePath.c_str(), ec.message().c_str());
+        return "";
+    }
+    LOG("Copiado a assets: %s", relative.c_str());
+    return relative;
+}
+
+std::string ResourceManager::ImportExternalFile(const std::string& sourcePath) {
+    const Resource::Type type = TypeFromExtension(sourcePath);
+    if (type == Resource::Type::Unknown) {
+        LOG("Importar: tipo de fichero no soportado '%s'", sourcePath.c_str());
+        return "";
+    }
+
+    std::string relative = ToRelative(sourcePath);
+    if (relative.rfind("assets/", 0) != 0) {          // no empieza por "assets/": está fuera -> copiar
+        // Un modelo copia antes sus texturas, para que al importarlo las encuentre a su lado
+        if (type == Resource::Type::Model) {
+            for (const std::string& texture : FindModelTextures(sourcePath)) CopyIntoAssets(texture);
+        }
+        relative = CopyIntoAssets(sourcePath);
+        if (relative.empty()) return "";
+    }
+
+    // Ya está en assets/: se importa (o solo se registra si ya estaba importado y al día)
+    if (ImportOrRegister(relative) == 0) return "";
+    return relative;
+}

@@ -54,6 +54,23 @@ public:
     // Consulta un recurso sin cargarlo ni tocar el contador (para el Inspector, por ejemplo)
     Resource* GetResource(UID uid) const;
 
+    // todos los recursos que salen de un asset (un modelo: el modelo + sus submallas)
+    std::vector<UID> ResourcesOfAsset(const std::string& assetPath) const;
+
+    // true si alguno de esos recursos lo está usando la escena (contador > 0)
+    bool IsAssetInUse(const std::string& assetPath) const;
+    // Borra el asset, su .meta, sus ficheros de Library y sus recursos del mapa.
+    // No hace nada si está en uso. Devuelve true si se ha borrado.
+    bool DeleteAsset(const std::string& assetPath);
+
+    // importa un fichero que puede estar FUERA del motor (arrastrado desde el Escritorio...).
+    // Si no está en assets/, primero lo copia allí (un modelo, también sus texturas).
+    // Devuelve su ruta relativa ("assets/casa.fbx"), o "" si no se ha podido.
+    std::string ImportExternalFile(const std::string& sourcePath);
+
+    // Para el panel de Assets: todos los recursos registrados (solo lectura)
+    const std::unordered_map<UID, std::unique_ptr<Resource>>& GetResources() const { return resources; }
+
     // Libera todos los recursos (llamar antes de destruir el contexto de OpenGL)
     void CleanUp() { resources.clear(); instance = nullptr; }
 
@@ -65,6 +82,9 @@ private:
 
     std::unordered_map<UID, std::unique_ptr<Resource>> resources;
     static inline ResourceManager* instance = nullptr;
+   
+    std::string CopyIntoAssets(const std::string& sourcePath) const;
+    static std::vector<std::string> FindModelTextures(const std::string& absModelPath);   // en ModelImporter.cpp
 
     // escanear assets/ al arrancar
     struct MetaData {                  // todo lo que hay en un .meta

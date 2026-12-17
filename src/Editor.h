@@ -70,6 +70,8 @@ private:
     void DrawConfigPanel(Window& window);
     void DrawAboutWindow();
     void DrawShaderEditor();
+    void DrawAssetsPanel();
+    void DrawAssetsFolder(const std::string& dir);   // una carpeta de assets/ (recursiva)
     void CompileShaderFromEditor();
     void CopyShaderSourcesToEditor();
 
@@ -83,6 +85,9 @@ private:
     bool showConfig = false;
     bool showAbout = false;
     bool showShaderEditor = false;
+    bool showAssets = true;
+    std::string assetToDelete;            // asset pendiente de confirmar el borrado
+    bool openDeleteAssetPopup = false;    // abrir la ventana de confirmación (solo una vez)
 
     // Acciones pedidas desde el menú contextual de la jerarquía.
     // Se ejecutan al terminar de dibujar el árbol para no modificarlo mientras se recorre.

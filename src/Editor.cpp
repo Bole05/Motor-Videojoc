@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <set>
+#include <filesystem>
 
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
@@ -188,14 +189,23 @@ const Editor::TextureDropZone* Editor::FindDropZone(const glm::vec2& p) const {
 
 void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
     MarkSceneChanged();
-    const std::string ext = ToLowerExt(path);
-    const bool isImage = (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "dds" ||
-                          ext == "tga" || ext == "bmp" || ext == "tif" || ext == "tiff");
-    if (!isImage) {
+
+    // Fase 7C: el fichero se copia a assets/ (si viene de fuera) y se importa a Library/
+    const std::string assetPath = renderer.resources.ImportExternalFile(path);
+    if (assetPath.empty()) {
         isDraggingFile = false;
-        renderer.AddModel(path);
+        LOG("No se ha podido importar: %s", path.c_str());
         return;
     }
+    const Resource::Type type = ResourceManager::TypeFromExtension(assetPath);
+    if (type == Resource::Type::Model) {
+        isDraggingFile = false;
+        renderer.AddModel(assetPath);
+        return;
+    }
+
+    // Imagen: a partir de aquí, igual que antes, pero con la copia de assets/
+    const std::string texturePath = ResourceManager::ToAbsolute(assetPath);
 
     // ¿Se ha soltado encima de la miniatura de una textura del Inspector?
     const TextureDropZone* zone = FindDropZone(glm::vec2(x, y));
@@ -204,8 +214,8 @@ void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
 
     if (zone && zone->geom) {
         auto tex = std::make_shared<Texture>();
-        if (!tex->Load(path)) {
-            LOG("No se pudo cargar la textura: %s", path.c_str());
+        if (!tex->Load(texturePath)) {
+            LOG("No se pudo cargar la textura: %s", texturePath.c_str());
             return;
         }
         zone->geom->ReplaceMaterialTexture(zone->material, tex);
@@ -213,7 +223,7 @@ void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
     }
 
     // Si no, se asigna como textura manual al objeto seleccionado (comportamiento de antes)
-    renderer.ApplyTextureToSelected(path);
+    renderer.ApplyTextureToSelected(texturePath);
 }
 
 
@@ -899,6 +909,7 @@ void Editor::DrawMainMenuBar(Window& window) {
         ImGui::MenuItem("Jerarquia", nullptr, &showHierarchy);
         ImGui::MenuItem("Inspector", nullptr, &showInspector);
         ImGui::MenuItem("Consola", nullptr, &showConsole);
+        ImGui::MenuItem("Assets", nullptr, &showAssets);
         ImGui::MenuItem("Configuracion", nullptr, &showConfig);
         ImGui::MenuItem("Editor de Shaders", nullptr, &showShaderEditor);
         ImGui::Separator();
@@ -986,6 +997,7 @@ void Editor::DrawUI(Window& window) {
 
     // Consola, Configuración y About (menú View / Help)
     if (showConsole) DrawConsolePanel();
+    if (showAssets)  DrawAssetsPanel();
     if (showConfig)  DrawConfigPanel(window);
     if (showAbout)   DrawAboutWindow();
 
@@ -1058,7 +1070,7 @@ void Editor::DrawUI(Window& window) {
         ImGui::Spacing();
         if (ImGui::Button("Cargar", ImVec2(100, 28))) {
             if (std::strlen(loadPathBuffer) > 0) {
-                renderer.AddModel(loadPathBuffer);
+                HandleDroppedFile(loadPathBuffer);
                 showLoadModal = false;
             }
         }
@@ -1074,6 +1086,165 @@ void Editor::DrawUI(Window& window) {
 //  renderer.CleanUp: liberar GPU e ImGui
 // ─────────────────────────────────────────────
 
+// ─────────────────────────────────────────────
+//  Panel de Assets (fase 7)
+// ─────────────────────────────────────────────
+
+static const char* ResourceTypeName(Resource::Type type) {
+    switch (type) {
+    case Resource::Type::Texture: return "Textura";
+    case Resource::Type::Mesh:    return "Malla";
+    case Resource::Type::Model:   return "Modelo";
+    default:                      return "Desconocido";
+    }
+}
+
+// Tooltip con la información de un recurso (al pasar el ratón por encima)
+static void ResourceTooltip(const Resource& res) {
+    if (!ImGui::IsItemHovered()) return;
+    ImGui::BeginTooltip();
+    ImGui::Text("UID: %u", res.GetUID());
+    ImGui::Text("Tipo: %s", ResourceTypeName(res.GetType()));
+    ImGui::Text("Asset: %s", res.GetAssetsFile().c_str());
+    ImGui::Text("Library: %s", res.GetLibraryFile().c_str());
+    ImGui::Text("Referencias: %u", res.GetReferenceCount());
+    ImGui::Text("En memoria: %s", res.IsLoadedToMemory() ? "si" : "no");
+    ImGui::EndTooltip();
+}
+
+// Texto a la derecha del nombre: verde si está cargado en memoria, gris si no
+static void ResourceRefLabel(const Resource& res) {
+    ImGui::SameLine();
+    if (res.IsLoadedToMemory())
+        ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "[refs: %u]", res.GetReferenceCount());
+    else
+        ImGui::TextDisabled("[sin cargar]");
+}
+
+void Editor::DrawAssetsPanel() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(10.0f, 400.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(290.0f, (std::max)(200.0f, vp->Size.y - 460.0f)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Assets", &showAssets)) {
+        ImGui::End();
+        return;
+    }
+
+    ImGui::Text("Recursos registrados: %zu", renderer.resources.GetResources().size());
+    ImGui::TextDisabled("Doble clic en un modelo = anadirlo a la escena");
+    ImGui::Separator();
+
+    DrawAssetsFolder(ResourceManager::GetBaseDir() + "assets");
+
+    // Confirmacion de borrado (fase 7B). OpenPopup solo UNA vez, no cada frame.
+    if (openDeleteAssetPopup) {
+        ImGui::OpenPopup("Borrar asset");
+        openDeleteAssetPopup = false;
+    }
+    if (ImGui::BeginPopupModal("Borrar asset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Se va a borrar '%s',", assetToDelete.c_str());
+        ImGui::Text("su .meta y sus ficheros de Library. No se puede deshacer.");
+        ImGui::Separator();
+        if (ImGui::Button("Borrar", ImVec2(120.0f, 0.0f))) {
+            renderer.resources.DeleteAsset(assetToDelete);
+            assetToDelete.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancelar", ImVec2(120.0f, 0.0f))) {
+            assetToDelete.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::End();
+}
+
+// Dibuja una carpeta de assets/: primero sus subcarpetas (recursivo) y después sus ficheros
+void Editor::DrawAssetsFolder(const std::string& dir) {
+    namespace fs = std::filesystem;
+    ResourceManager& rm = renderer.resources;
+
+    // 1. Leer la carpeta (solo ficheros que el motor sabe importar: nada de .meta, .max...)
+    std::vector<fs::path> folders, files;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (entry.is_directory(ec)) folders.push_back(entry.path());
+        else if (ResourceManager::TypeFromExtension(entry.path().generic_string()) != Resource::Type::Unknown)
+            files.push_back(entry.path());
+    }
+    std::sort(folders.begin(), folders.end());
+    std::sort(files.begin(), files.end());
+
+    // 2. Subcarpetas: un nodo que se puede abrir
+    for (const fs::path& folder : folders) {
+        const std::string name = folder.filename().string();
+        if (ImGui::TreeNodeEx(folder.generic_string().c_str(), ImGuiTreeNodeFlags_SpanAvailWidth, "[%s]", name.c_str())) {
+            DrawAssetsFolder(folder.generic_string());
+            ImGui::TreePop();
+        }
+    }
+
+    // 3. Ficheros: cada uno es un recurso (lo buscamos por su ruta relativa)
+    for (const fs::path& file : files) {
+        const std::string relative = ResourceManager::ToRelative(file.generic_string());
+        const std::string name = file.filename().string();
+        Resource* res = rm.GetResource(rm.Find(relative));
+
+        // Las submallas de un modelo: recursos Mesh con el mismo fichero de assets
+        std::vector<const Resource*> meshes;
+        if (res && res->GetType() == Resource::Type::Model) {
+            for (const auto& [uid, r] : rm.GetResources()) {
+                if (r->GetType() == Resource::Type::Mesh && r->GetAssetsFile() == relative) meshes.push_back(r.get());
+            }
+        }
+
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
+        if (meshes.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        const bool open = ImGui::TreeNodeEx(relative.c_str(), flags, "%s", name.c_str());
+
+
+        // Clic derecho sobre el fichero: menu para borrarlo
+        if (ImGui::BeginPopupContextItem()) {
+            const bool inUse = rm.IsAssetInUse(relative);
+            if (ImGui::MenuItem("Borrar asset", nullptr, false, !inUse)) {
+                assetToDelete = relative;          // se confirma en una ventana (DrawAssetsPanel)
+                openDeleteAssetPopup = true;
+            }
+            if (inUse) ImGui::TextDisabled("Se esta usando en la escena: no se puede borrar");
+            ImGui::EndPopup();
+        }
+
+
+        if (!res) {                                  // está en la carpeta pero no se ha podido importar
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.3f, 1.0f), "[sin importar]");
+            if (open && !meshes.empty()) ImGui::TreePop();
+            continue;
+        }
+
+        ResourceTooltip(*res);
+        // Doble clic en un modelo: se añade a la escena (igual que arrastrarlo a la ventana)
+        if (res->GetType() == Resource::Type::Model && ImGui::IsItemHovered() &&
+            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            renderer.AddModel(relative);
+            MarkSceneChanged();
+        }
+        ResourceRefLabel(*res);
+
+        // Submallas del modelo (hijos del nodo)
+        if (open && !meshes.empty()) {
+            for (const Resource* mesh : meshes) {
+                const std::string id = "Malla " + std::to_string(mesh->GetUID());
+                ImGui::TreeNodeEx(id.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_Leaf |
+                    ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", id.c_str());
+                ResourceTooltip(*mesh);
+                ResourceRefLabel(*mesh);
+            }
+            ImGui::TreePop();
+        }
+    }
+}
 
 // ─────────────────────────────────────────────
 //  Panel Jerarquía
