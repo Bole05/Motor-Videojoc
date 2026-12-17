@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Resource.h"
 #include <memory>
 #include <unordered_map>
 #include <string>
-#include "Resource.h"
+#include <vector>
+
 
 
 // Dueño de todos los recursos del motor. Los demás los piden por UID, nunca los copian.
@@ -16,6 +18,9 @@ public:
     static std::string GetBaseDir();
     // Ruta del fichero en Library/ que corresponde a un recurso
     static std::string GenLibraryPath(Resource::Type type, UID uid);
+
+    // "C:/.../build/Debug/assets/Lenna.png" -> "assets/Lenna.png"
+    static std::string ToRelative(const std::string& absolutePath);
 
 // Importa un fichero de assets/ (ruta relativa, p.ej. "assets/Lenna.png"):
 // crea su fichero en Library/ y su .meta. Devuelve el UID (0 si falla).
@@ -52,7 +57,11 @@ private:
 
     std::unordered_map<UID, std::unique_ptr<Resource>> resources;
 
-    // Ficheros .meta (JSON junto al asset original)
-    bool SaveMeta(const Resource& resource) const;
-    static bool LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType); 
+    // (meshUIDs: solo para modelos, los UIDs de sus submallas)
+    bool SaveMeta(const Resource& resource, const std::vector<UID>& meshUIDs = {}) const;
+    static bool LoadMeta(const std::string& assetPath, UID& outUID, Resource::Type& outType);
+    static std::vector<UID> LoadMetaMeshes(const std::string& assetPath);
+
+    // Importa un FBX/OBJ: un .mesh por submalla, sus texturas y el .model (ModelImporter.cpp)
+    bool ImportModel(const std::string& assetPath, Resource& resource, std::vector<UID>& outMeshUIDs);
 };

@@ -1,6 +1,7 @@
 #include "ResourceManager.h"
 #include "ResourceMesh.h"
 #include "ResourceTexture.h"
+#include "ResourceModel.h"
 #include "Log.h"
 #include <random>
 #include <filesystem>
@@ -83,6 +84,7 @@ Resource* ResourceManager::CreateNewResource(Resource::Type type, UID uid) {
     switch (type) {
     case Resource::Type::Texture: resource = std::make_unique<ResourceTexture>(uid); break;
     case Resource::Type::Mesh:    resource = std::make_unique<ResourceMesh>(uid);    break;
+    case Resource::Type::Model:   resource = std::make_unique<ResourceModel>(uid);   break;
     default: return nullptr;
     }
 
@@ -127,11 +129,19 @@ std::string ResourceManager::ToAbsolute(const std::string& relativePath) {
     return GetBaseDir() + relativePath;
 }
 
-bool ResourceManager::SaveMeta(const Resource& resource) const {
+std::string ResourceManager::ToRelative(const std::string& absolutePath) {
+    const fs::path base = fs::path(GetBaseDir()).lexically_normal().parent_path();   // sin la '/' final
+    const fs::path rel = fs::path(absolutePath).lexically_normal().lexically_relative(base);
+    if (rel.empty() || *rel.begin() == "..") return fs::path(absolutePath).generic_string();   // fuera de la carpeta
+    return rel.generic_string();
+}
+
+bool ResourceManager::SaveMeta(const Resource& resource, const std::vector<UID>& meshUIDs) const {
     json j;
     j["uid"] = resource.GetUID();
     j["type"] = TypeToString(resource.GetType());
     j["modified"] = FileTime(ToAbsolute(resource.GetAssetsFile()));
+    if (!meshUIDs.empty()) j["meshes"] = meshUIDs;   // solo los modelos
 
     const std::string metaFile = ToAbsolute(MetaPath(resource.GetAssetsFile()));
     std::ofstream out(metaFile);
@@ -155,9 +165,21 @@ bool ResourceManager::LoadMeta(const std::string& assetPath, UID& outUID, Resour
     return outUID != 0;
 }
 
+std::vector<UID> ResourceManager::LoadMetaMeshes(const std::string& assetPath) {
+    std::ifstream in(ToAbsolute(MetaPath(assetPath)));
+    if (!in) return {};
+    const json j = json::parse(in, nullptr, false);
+    if (j.is_discarded() || !j.contains("meshes") || !j["meshes"].is_array()) return {};
+
+    std::vector<UID> uids;
+    for (const json& v : j["meshes"]) uids.push_back(v.is_number_unsigned() ? v.get<UID>() : 0);
+    return uids;
+}
+
 UID ResourceManager::Find(const std::string& assetPath) const {
     for (const auto& [uid, resource] : resources) {
-        if (resource->GetAssetsFile() == assetPath) return uid;
+        // Ojo: las mallas de un FBX tambien vienen de "casa.fbx"; se busca solo el modelo
+        if (resource->GetAssetsFile() == assetPath && resource->GetType() == TypeFromExtension(assetPath)) return uid;
     }
     return 0;
 }
@@ -167,10 +189,6 @@ UID ResourceManager::ImportFile(const std::string& assetPath) {
     const Resource::Type type = TypeFromExtension(assetPath);
     if (type == Resource::Type::Unknown) {
         LOG("Importar: tipo de fichero no soportado '%s'", assetPath.c_str());
-        return 0;
-    }
-    if (type == Resource::Type::Model) {
-        LOG("Importar: los modelos llegan en la fase 4b ('%s')", assetPath.c_str());
         return 0;
     }
 
@@ -190,9 +208,13 @@ UID ResourceManager::ImportFile(const std::string& assetPath) {
 
     // 4. Convertir el original al formato propio de Library/
     bool ok = false;
+    std::vector<UID> meshUIDs;   // solo para modelos
     switch (type) {
     case Resource::Type::Texture:
         ok = ResourceTexture::ImportToLibrary(ToAbsolute(assetPath), resource->GetLibraryFile());
+        break;
+    case Resource::Type::Model:
+        ok = ImportModel(assetPath, *resource, meshUIDs);
         break;
     default:
         break;
@@ -201,9 +223,8 @@ UID ResourceManager::ImportFile(const std::string& assetPath) {
         if (isNew) resources.erase(resource->GetUID());   // no dejar un recurso a medias
         return 0;
     }
-
     // 5. Guardar el .meta junto al original
-    SaveMeta(*resource);
+    SaveMeta(*resource, meshUIDs); 
     LOG("Importado '%s' -> UID %u", assetPath.c_str(), resource->GetUID());
     return resource->GetUID();
 }

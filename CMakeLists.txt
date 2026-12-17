@@ -84,6 +84,9 @@ set(MOTOR_SOURCES
     src/ResourceTexture.cpp
     src/ResourceManager.h
     src/ResourceManager.cpp
+    src/ResourceModel.h
+    src/ResourceModel.cpp
+    src/ModelImporter.cpp
 
 )
 
