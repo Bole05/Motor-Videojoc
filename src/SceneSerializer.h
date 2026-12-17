@@ -10,13 +10,12 @@ class GameObject;
 class Geometria;
 class Texture;
 
-// Mallas y texturas ya cargadas, por ruta. Se reutilizan al cargar o al deshacer.
+// Mallas y texturas ya cargadas, por ruta
 struct SceneResourceCache {
     std::unordered_map<std::string, std::shared_ptr<Geometria>> geometries;
     std::unordered_map<std::string, std::shared_ptr<Texture>> textures;
 };
 
-//No se guarda ningún dato propio
 namespace SceneSerializer {
     //alias,es útil para escribir un parámetro largo en una forma más facil de llamarlo
     //Cada vez que llamamos SceneList, es igual si poner su forma de escriptura original
@@ -33,7 +32,7 @@ namespace SceneSerializer {
     std::string ToString(const SceneList& scene);
     bool FromString(const std::string& text, SceneList& outScene, SceneResourceCache& cache);
 
-    // Mete en la caché las mallas y texturas que ya usa la escena
+    // Mete en la cache lo que ya usa la escena
     void CollectResources(const SceneList& scene, SceneResourceCache& cache);
 }
 

@@ -24,6 +24,7 @@ Component* GameObject::CreateComponent(ComponentType type) {
     case ComponentType::TRANSFORM: comp = std::make_unique<ComponentTransform>(this); break;
     case ComponentType::MESH:      comp = std::make_unique<ComponentMesh>(this);      break;
     case ComponentType::TEXTURE:   comp = std::make_unique<ComponentTexture>(this);   break;
+    case ComponentType::CAMERA:    comp = std::make_unique<ComponentCamera>(this);    break;
     default: return nullptr;
     }
     components.push_back(std::move(comp));
@@ -44,6 +45,9 @@ std::shared_ptr<GameObject> GameObject::Clone(GameObject* newParent) const {
     copy->transform->CopyFrom(*transform);
     copy->mesh->CopyFrom(*mesh);
     copy->texture->CopyFrom(*texture);
+    if (const ComponentCamera* camera = GetComponent<ComponentCamera>()) {
+        static_cast<ComponentCamera*>(copy->CreateComponent(ComponentType::CAMERA))->CopyFrom(*camera);
+    }
     copy->children.reserve(children.size());
     for (const auto& child : children) {
         copy->children.push_back(child->Clone(copy.get()));

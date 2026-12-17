@@ -4,8 +4,7 @@ class GameObject; // Declaración adelantada: evita incluir GameObject.h (y la i
 
 // Tipos de componente. Cada componente concreto guarda el suyo en una constante TYPE,
 // así GameObject::GetComponent<T>() puede comprobar el tipo y usar static_cast con seguridad.
-enum class ComponentType { TRANSFORM, MESH, TEXTURE, UNKNOWN };
-
+enum class ComponentType { TRANSFORM, MESH, TEXTURE, CAMERA, UNKNOWN };
 // Clase base de todos los componentes de un GameObject (patrón Component).
 class Component {
 public:

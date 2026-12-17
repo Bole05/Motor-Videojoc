@@ -8,27 +8,25 @@
 
 namespace {
 
-    // Cabecera del fichero .mesh. Se escribe tal cual (como bytes) al principio del fichero.
+    // Cabecera del fichero .mesh
     struct MeshHeader {
-        char     magic[4];       // "MESH": para comprobar que el fichero es nuestro
+        char     magic[4];
         uint32_t version;
         uint32_t numVertices;
         uint32_t numIndices;
-        uint32_t hasNormals;     // 0 o 1
-        uint32_t hasTexCoords;   // 0 o 1
+        uint32_t hasNormals;
+        uint32_t hasTexCoords;
         float    aabbMin[3];
         float    aabbMax[3];
     };
     constexpr uint32_t MESH_VERSION = 1;
 
-    // Escribe un vector entero como bytes
     template <typename T>
     void WriteArray(std::ofstream& out, const std::vector<T>& v) {
         if (!v.empty())
             out.write(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T));
     }
 
-    // Lee 'count' elementos en un vector (le da el tama?o justo y lo rellena de golpe)
     template <typename T>
     bool ReadArray(std::ifstream& in, std::vector<T>& v, size_t count) {
         v.resize(count);
@@ -37,7 +35,7 @@ namespace {
         return static_cast<bool>(in);
     }
 
-} // namespace
+}
 
 bool ResourceMesh::SaveToFile(const std::string& path) const {
     std::ofstream out(path, std::ios::binary);
@@ -58,8 +56,8 @@ bool ResourceMesh::SaveToFile(const std::string& path) const {
         h.aabbMax[i] = aabbMax[i];
     }
 
-    out.write(reinterpret_cast<const char*>(&h), sizeof(h));   // 1. cabecera
-    WriteArray(out, vertices);                                 // 2. datos
+    out.write(reinterpret_cast<const char*>(&h), sizeof(h));
+    WriteArray(out, vertices);
     WriteArray(out, normals);
     WriteArray(out, texCoords);
     WriteArray(out, indices);
@@ -73,7 +71,6 @@ bool ResourceMesh::LoadFromFile(const std::string& path) {
         return false;
     }
 
-    // 1. Cabecera: ?es un .mesh nuestro y de esta versi¨®n?
     MeshHeader h{};
     in.read(reinterpret_cast<char*>(&h), sizeof(h));
     if (!in || std::memcmp(h.magic, "MESH", 4) != 0 || h.version != MESH_VERSION) {
@@ -81,7 +78,6 @@ bool ResourceMesh::LoadFromFile(const std::string& path) {
         return false;
     }
 
-    // 2. Datos: la cabecera dice cu¨¢ntos hay de cada cosa
     const size_t nv = h.numVertices;
     const bool ok = ReadArray(in, vertices, nv * 3)
         && ReadArray(in, normals, h.hasNormals ? nv * 3 : 0)
@@ -117,21 +113,18 @@ void ResourceMesh::ComputeAABB() {
 }
 
 bool ResourceMesh::LoadInMemory() {
-    // Si los datos no est¨¢n en RAM, se leen del .mesh de Library/
     if (vertices.empty() && !LoadFromFile(libraryFile)) return false;
     return UploadToGPU();
 }
 
 void ResourceMesh::UnloadFromMemory() {
     FreeGPU();
-    // Se libera tambi¨¦n la RAM. Desde la fase 3 se volver¨¢ a leer del .mesh al necesitarla.
     vertices.clear();   vertices.shrink_to_fit();
     normals.clear();    normals.shrink_to_fit();
     texCoords.clear();  texCoords.shrink_to_fit();
     indices.clear();    indices.shrink_to_fit();
 }
 
-// Crea un buffer de OpenGL y le copia los datos
 static unsigned int CreateBuffer(GLenum target, const void* data, size_t bytes) {
     GLuint id = 0;
     glGenBuffers(1, &id);
@@ -142,7 +135,7 @@ static unsigned int CreateBuffer(GLenum target, const void* data, size_t bytes) 
 }
 
 bool ResourceMesh::UploadToGPU() {
-    FreeGPU();   // por si ya estaba subida
+    FreeGPU();
 
     vboVertices = CreateBuffer(GL_ARRAY_BUFFER, vertices.data(), vertices.size() * sizeof(float));
     if (HasNormals())

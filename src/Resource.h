@@ -5,8 +5,7 @@
 
 using UID = uint32_t;
 
-// Clase base de todos los recursos (malla, textura, modelo).
-// El ResourceManager los crea y los carga en memoria solo cuando alguien los usa.
+// Base de los recursos (malla, textura, modelo).
 class Resource {
 public:
     enum class Type { Texture, Mesh, Model, Unknown };
@@ -20,14 +19,14 @@ public:
     UID  GetUID()  const { return uid; }
     Type GetType() const { return type; }
 
-    // Rutas del recurso: solo guardan dónde est?cada fichero, no lo leen    
-    const std::string& GetAssetsFile()  const { return assetsFile; }   // fichero original (Assets/...)
-    const std::string& GetLibraryFile() const { return libraryFile; }  // fichero propio (Library/...)
+    // Rutas del asset original y del fichero en Library
+    const std::string& GetAssetsFile()  const { return assetsFile; }
+    const std::string& GetLibraryFile() const { return libraryFile; }
     //Convertir en el formato necesario para la memória
     void SetAssetsFile(const std::string& p) { assetsFile = p; }
     void SetLibraryFile(const std::string& p) { libraryFile = p; }
 
-    // Contador de referencias: se carga con el primer usuario y se libera con el último
+    // Contador de referencias: carga con el primero, libera con el ultimo
     bool LoadToMemory() {
         if (referenceCount == 0) loaded = LoadInMemory();
         if (loaded) ++referenceCount;
@@ -44,7 +43,7 @@ public:
     unsigned int GetReferenceCount() const { return referenceCount; }
 
 protected:
-    // Cada tipo de recurso implementa cómo cargarse desde Library y cómo liberarse
+    // Carga desde Library / liberacion de cada tipo
     virtual bool LoadInMemory() = 0;
     virtual void UnloadFromMemory() = 0;
 

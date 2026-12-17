@@ -5,29 +5,28 @@
 #include <glm/glm.hpp>
 #include "Resource.h"
 
-// Una submalla de un nodo y la textura de su material
+// Submalla de un nodo y su textura
 struct ModelMeshRef {
-    UID mesh = 0;      // ResourceMesh
-    UID texture = 0;   // ResourceTexture (0 = sin textura)
+    UID mesh = 0;
+    UID texture = 0;   // 0 = sin textura
 };
 
-// Un nodo de la jerarquía del modelo (luego será un GameObject)
+// Nodo de la jerarquia del modelo
 struct ModelNodeData {
     std::string name;
-    glm::mat4 transform = glm::mat4(1.0f);   // transform local respecto al padre
-    std::vector<ModelMeshRef> meshes;        // submallas que dibuja este nodo
+    glm::mat4 transform = glm::mat4(1.0f);
+    std::vector<ModelMeshRef> meshes;
     std::vector<ModelNodeData> children;
 };
 
-// Recurso modelo: la jerarquía de un FBX ya importado (Library/Models/<uid>.model, en JSON).
-// No contiene vértices ni píxeles: solo los UIDs de sus mallas y texturas.
+// Jerarquia de un modelo importado (Library/Models/<uid>.model, JSON)
 class ResourceModel : public Resource {
 public:
     explicit ResourceModel(UID uid) : Resource(uid, Type::Model) {}
 
     ModelNodeData root;
-    glm::vec3 center = glm::vec3(0.0f);   // centro y radio del modelo entero,
-    float radius = 1.0f;                  // para centrarlo y escalarlo al ponerlo en la escena
+    glm::vec3 center = glm::vec3(0.0f);   // Para centrar y escalar el modelo
+    float radius = 1.0f;
 
     bool SaveToFile(const std::string& path) const;
     bool LoadFromFile(const std::string& path);

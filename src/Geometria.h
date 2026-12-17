@@ -152,8 +152,7 @@ public:
 	void BuildNormalLines(const std::vector<unsigned int>& meshIndices, const glm::mat4& world, float length,
 	                      std::vector<glm::vec3>* vertexLines, std::vector<glm::vec3>* faceLines) const;
 
-	// Pide cada recurso (contador +1) y lo suelta al limpiarse o destruirse (contador -1).
-	// Los buffers de GPU son los del ResourceMesh: aquí solo se apuntan, no se copian.
+	// Monta la geometria con recursos del ResourceManager (sin copiar los buffers)
 	bool LoadFromResources(const std::vector<ModelMeshRef>& refs);
 	bool IsFromResources() const { return fromResources; }
 private:
@@ -167,9 +166,8 @@ private:
 	ModelNode rootNode;
 	bool hasLoaded = false;
 	bool isPrimitive = false;
-	//datos que vienen del ResourceManager (no son nuestros: no se borran en CleanUp)
+	// Datos del ResourceManager: no se borran aqui
 	bool fromResources = false;
-	// recursos pedidos, para soltarlos al limpiar
 	std::vector<UID> requestedResources;   
 	bool hasUVs = false;
 	std::string filePath;

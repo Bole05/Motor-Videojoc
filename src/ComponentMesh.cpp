@@ -21,7 +21,7 @@ void ComponentMesh::CopyFrom(const ComponentMesh& other) {
     SetActive(other.IsActive());
     resourceRefs.clear();
     if (!other.resourceRefs.empty()) {
-        SetMeshResources(other.resourceRefs);   // pide los mismos recursos: el contador sube
+        SetMeshResources(other.resourceRefs);   // vuelve a pedir los recursos
     }
     else {
         geometry = other.geometry;          // la geometría de GPU se comparte, no se duplica
@@ -39,7 +39,7 @@ bool ComponentMesh::SetMeshResources(const std::vector<ModelMeshRef>& refs) {
         resourceRefs.clear();
         return false;
     }
-    geometry = geom;            // la Geometria anterior (si había) se destruye y suelta sus recursos
+    geometry = geom;
     resourceRefs = refs;
     meshIndices.clear();
     for (unsigned int i = 0; i < geom->GetMeshCount(); ++i) meshIndices.push_back(i);

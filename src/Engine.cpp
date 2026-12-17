@@ -56,7 +56,6 @@ bool Engine::Init() {
     }
 
     lastTime = SDL_GetTicks();
-    
 
     return true;
 }
@@ -179,21 +178,21 @@ void Engine::ProcessInput() {
 
                 if (event.key.key == SDLK_DELETE) {
                     renderer.DeleteSelected();
-                    editor.MarkSceneChanged();          // nuevo
+                    editor.MarkSceneChanged();
                 }
                 else if (event.key.key == SDLK_D && ctrl) {
                     renderer.DuplicateSelected();
-                    editor.MarkSceneChanged();          // nuevo
+                    editor.MarkSceneChanged();
                 }
-                else if (event.key.key == SDLK_Z && ctrl) {   // nuevo
+                else if (event.key.key == SDLK_Z && ctrl) {
                     if (shift) editor.Redo();           // Ctrl+Shift+Z = rehacer
                     else       editor.Undo();           // Ctrl+Z = deshacer
                 }
-                else if (event.key.key == SDLK_Y && ctrl) {   // nuevo
+                else if (event.key.key == SDLK_Y && ctrl) {
                     editor.Redo();                      // Ctrl+Y = rehacer
                 }
                 else if (event.key.key == SDLK_F && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
-                    renderer.FocusSelected();           // esto ya lo tenías
+                    renderer.FocusSelected();
                 }
             }
         }

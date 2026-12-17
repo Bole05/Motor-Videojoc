@@ -10,6 +10,8 @@
 #include "Geometria.h"
 #include "GameObject.h"
 #include "Shader.h"
+#include "Octree.h"
+#include <unordered_set>
 #include "ResourceManager.h"
 
 // Renderer (parte del MOTOR): escena de GameObjects, cámara, selección y render 3D con OpenGL.
@@ -42,12 +44,14 @@ public:
     void DeleteSelected();
     void ClearScene();
 
-    // Dueño de todas las mallas y texturas (las pide la escena por UID)
+    // Recursos del motor (la escena los pide por UID)
     ResourceManager resources;
 
     // Crea un GameObject vacío (sin malla), como "Create Empty" de Unity.
     // Si parent es nullptr se crea en la raíz de la escena.
     std::shared_ptr<GameObject> CreateEmptyObject(GameObject* parent = nullptr);
+    // Camara en la escena, donde esta la del editor
+    std::shared_ptr<GameObject> CreateCameraObject();
 
     // Mueve un objeto a otro padre (nullptr = raíz) en la posición 'index' entre sus
     // hermanos (-1 = al final). Conserva su posición en el mundo, como en Unity.
@@ -65,6 +69,7 @@ public:
     // ratón (p.ej. la chimenea). Con selectWholeModel = true se selecciona el modelo raíz.
     // Si no hay nada debajo, se deselecciona.
     void PickAt(float x, float y, float windowWidth, float windowHeight, bool selectWholeModel = false);
+    void MarkOctreeDirty() { octreeDirty = true; }
 
     // --- Controles de Cámara (los del README) ---
     //  Clic derecho (mantener) + WASD     : moverse tipo FPS          (Update)
@@ -97,7 +102,6 @@ public:
     std::shared_ptr<GameObject> GetSelectedObject() { return selectedObject; }
     void SetSelectedObject(const std::shared_ptr<GameObject>& obj) { selectedObject = obj; }
     size_t GetObjectCount() const { return objects.size(); }
-
 
 private:
     void RenderGrid();
@@ -154,6 +158,40 @@ private:
     glm::vec3 orbitPivot = glm::vec3(0.0f);
     glm::vec3 GetCameraForward() const;
     glm::vec3 GetCameraRight() const;
+
+    // Camara del editor (fuera de la escena). Los controles se copian a su Transform.
+    std::shared_ptr<GameObject> editorCamera;
+    ComponentCamera* GetEditorCamera() const { return editorCamera->GetComponent<ComponentCamera>(); }
+    void SyncEditorCamera();
+
+    // Frustum culling: descarta la primera camara de la escena con culling activo (o la del editor)
+    ComponentCamera* FindCullingCamera() const;
+    bool IsOutsideFrustum(const GameObject& obj) const;
+    void RenderCameraFrustums();
+    ComponentCamera* cullingCamera = nullptr;   // solo valido durante el frame
+    Frustum cullingFrustum;
+    float lastAspect = 1.0f;
+    bool showCameraFrustums = true;
+    std::string cullingCameraName;
+    int drawnMeshes = 0;   // estadisticas del ultimo frame
+    int culledMeshes = 0;
+
+    // Octree de la escena (culling y seleccion)
+    void RebuildOctreeIfDirty();
+    Octree octree;
+    bool octreeDirty = true;
+    std::unordered_set<const GameObject*> octreeObjects;
+    std::unordered_set<const GameObject*> frustumVisible;
+    bool debugShowOctree = false;
+
+    // Rayo de la ultima seleccion (debug)
+    bool debugShowRay = true;
+    bool hasRay = false;
+    bool rayHit = false;
+    glm::vec3 rayStart = glm::vec3(0.0f);
+    glm::vec3 rayEnd = glm::vec3(0.0f);
+    int rayCandidates = 0;
+
     // Coloca la cámara a 'distance' de 'target' según el yaw / pitch actuales
     void PlaceCameraAround(const glm::vec3& target, float distance);
 

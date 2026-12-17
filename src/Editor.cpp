@@ -24,6 +24,18 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_opengl3.h>
 
+// Ajustes de una camara (Inspector y Configuracion)
+static void DrawCameraSettings(ComponentCamera& camera) {
+    ImGui::SliderFloat("FOV vertical", &camera.fov, 20.0f, 120.0f, "%.0f grados");
+    ImGui::DragFloat("Plano cercano", &camera.nearPlane, 0.005f, 0.001f, camera.farPlane - 0.01f, "%.3f");
+    ImGui::DragFloat("Plano lejano", &camera.farPlane, 0.1f, camera.nearPlane + 0.01f, 10000.0f, "%.2f");
+    ImGui::Checkbox("Frustum culling", &camera.frustumCulling);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("No dibujar los objetos que quedan fuera de lo que ve esta camara.\n"
+                          "Descarta la primera camara de la escena que lo tenga activado;\n"
+                          "si no hay ninguna, la del editor (si lo tiene activado).");
+}
+
 // ─────────────────────────────────────────────
 //  Inicialización / cierre de Dear ImGui
 // ─────────────────────────────────────────────
@@ -128,6 +140,7 @@ void Editor::Undo() {
     uint32_t selected = SelectedUID();
     if (undo.Undo(renderer.objects, selected)) {
         SelectByUID(selected);
+        renderer.MarkOctreeDirty();
         LOG("Deshacer (quedan %zu pasos)", undo.GetUndoCount());
     }
     sceneChanged = false;
@@ -137,28 +150,28 @@ void Editor::Redo() {
     uint32_t selected = SelectedUID();
     if (undo.Redo(renderer.objects, selected)) {
         SelectByUID(selected);
+        renderer.MarkOctreeDirty();
         LOG("Rehacer (quedan %zu pasos)", undo.GetRedoCount());
     }
     sceneChanged = false;
 }
 
 void Editor::UpdateUndoHistory() {
-    // 1. Deshacer/rehacer pedido desde el menú Edit: se hace aquí, al final del frame
+    // Deshacer/rehacer pedido desde el menu
     if (pendingHistoryStep < 0) Undo();
     else if (pendingHistoryStep > 0) Redo();
     pendingHistoryStep = 0;
 
-    // 2. ¿Se está usando algún control de ImGui ahora mismo?
     const bool anyItemActive = ImGui::IsAnyItemActive();
+    if (anyItemActive || sceneChanged) renderer.MarkOctreeDirty();
 
     if (!anyItemActive) {
         if (wasItemActive || sceneChanged) {
-            // Se acaba de soltar un control, o hubo un cambio por teclado: foto
+            // Se ha soltado un control o hubo un cambio: foto
             undo.Commit(renderer.objects, SelectedUID());
             sceneChanged = false;
         }
         else {
-            // No ha pasado nada: solo apuntar qué está seleccionado
             undo.TrackSelection(SelectedUID());
         }
     }
@@ -190,7 +203,7 @@ const Editor::TextureDropZone* Editor::FindDropZone(const glm::vec2& p) const {
 void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
     MarkSceneChanged();
 
-    // Fase 7C: el fichero se copia a assets/ (si viene de fuera) y se importa a Library/
+    // Copia a assets/ si viene de fuera e importa
     const std::string assetPath = renderer.resources.ImportExternalFile(path);
     if (assetPath.empty()) {
         isDraggingFile = false;
@@ -204,7 +217,6 @@ void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
         return;
     }
 
-    // Imagen: a partir de aquí, igual que antes, pero con la copia de assets/
     const std::string texturePath = ResourceManager::ToAbsolute(assetPath);
 
     // ¿Se ha soltado encima de la miniatura de una textura del Inspector?
@@ -222,10 +234,8 @@ void Editor::HandleDroppedFile(const std::string& path, float x, float y) {
         return;
     }
 
-    // Si no, se asigna como textura manual al objeto seleccionado (comportamiento de antes)
     renderer.ApplyTextureToSelected(texturePath);
 }
-
 
 void Editor::DrawHierarchyNode(const std::shared_ptr<GameObject>& obj) {
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
@@ -337,7 +347,6 @@ void Editor::DrawHierarchyNode(const std::shared_ptr<GameObject>& obj) {
 // ─────────────────────────────────────────────
 //  Shaders GLSL: carga y editor en directo
 // ─────────────────────────────────────────────
-
 
 void Editor::CopyShaderSourcesToEditor() {
     auto fill = [](std::vector<char>& buf, const std::string& src) {
@@ -458,7 +467,6 @@ void Editor::DrawShaderEditor() {
 // ─────────────────────────────────────────────
 //  Geometrías básicas y textura de comprobación
 // ─────────────────────────────────────────────
-
 
 void Editor::DrawConsolePanel() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -670,6 +678,7 @@ void Editor::DrawConfigPanel(Window& window) {
         ImGui::SliderFloat("Velocidad (WASD)", &renderer.cameraMoveSpeed, 0.5f, 20.0f, "%.1f u/s");
         ImGui::SliderFloat("Sensibilidad mirar", &renderer.cameraLookSensitivity, 0.05f, 1.0f, "%.2f");
         ImGui::SliderFloat("Sensibilidad orbitar", &renderer.cameraOrbitSensitivity, 0.05f, 1.0f, "%.2f");
+        DrawCameraSettings(*renderer.GetEditorCamera());
     }
 
     // --- Texturas ---
@@ -832,12 +841,13 @@ void Editor::DrawMainMenuBar(Window& window) {
         }
         if (ImGui::MenuItem("Cargar Escena")) {
             SceneSerializer::SceneList loaded;
-            SceneResourceCache& cache = undo.GetCache();                  // el almacén del deshacer
+            SceneResourceCache& cache = undo.GetCache();
             SceneSerializer::CollectResources(renderer.objects, cache);
             if (SceneSerializer::LoadFromFile("assets/Scenes/Escena.scene", loaded, cache)) {
                 renderer.objects = std::move(loaded);
                 renderer.selectedObject.reset();
-                undo.Reset(renderer.objects, 0);                          // escena nueva = historial nuevo
+                renderer.MarkOctreeDirty();
+                undo.Reset(renderer.objects, 0);
             }
         }
 
@@ -869,6 +879,10 @@ void Editor::DrawMainMenuBar(Window& window) {
             if (ImGui::MenuItem("Crear GameObject Vacio Hijo", nullptr, false, hasSelection)) {
                 renderer.CreateEmptyObject(renderer.selectedObject.get());
             }
+            if (ImGui::MenuItem("Crear Camara")) {
+                renderer.CreateCameraObject();
+                MarkSceneChanged();
+            }
             ImGui::Separator();
             if (ImGui::MenuItem("Duplicar", "Ctrl+D", false, hasSelection)) {
                 renderer.DuplicateSelected();
@@ -881,6 +895,7 @@ void Editor::DrawMainMenuBar(Window& window) {
                     sel->transform->position = glm::vec3(0.0f);
                     sel->transform->rotation = glm::vec3(0.0f);
                     sel->transform->scale = glm::vec3(1.0f);
+                    renderer.MarkOctreeDirty();
                 }
             }
             if (ImGui::MenuItem("Deseleccionar", nullptr, false, hasSelection)) {
@@ -888,7 +903,6 @@ void Editor::DrawMainMenuBar(Window& window) {
             }
             ImGui::EndMenu();
         }
-
 
     // Geometrías básicas: crear primitivas sin cargar ficheros
     if (ImGui::BeginMenu("Geometrias Basicas")) {
@@ -944,6 +958,9 @@ void Editor::DrawMainMenuBar(Window& window) {
             ImGui::Separator();
             ImGui::MenuItem("Normales de vertice (cian)", nullptr, &renderer.debugShowVertexNormals);
             ImGui::MenuItem("Normales de cara (magenta)", nullptr, &renderer.debugShowFaceNormals);
+            ImGui::MenuItem("Frustum de las camaras", nullptr, &renderer.showCameraFrustums);
+            ImGui::MenuItem("Octree", nullptr, &renderer.debugShowOctree);
+            ImGui::MenuItem("Rayo de seleccion", nullptr, &renderer.debugShowRay);
             ImGui::SetNextItemWidth(120.0f);
             ImGui::SliderFloat("Longitud normales", &renderer.debugNormalLength, 0.005f, 0.5f, "%.3f",
                                ImGuiSliderFlags_Logarithmic);
@@ -955,7 +972,6 @@ void Editor::DrawMainMenuBar(Window& window) {
             if (!renderer.debugMode) ImGui::EndDisabled();
             ImGui::EndMenu();
         }
-
 
     // Help: documentación, bugs, descargas y About
     if (ImGui::BeginMenu("Help")) {
@@ -1042,6 +1058,28 @@ void Editor::DrawUI(Window& window) {
             ImGui::Checkbox("##fn", &renderer.debugShowFaceNormals); ImGui::SameLine();
             ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.8f, 1.0f), "Normales de cara");
             ImGui::Checkbox("Solo seleccionado", &renderer.debugOnlySelected);
+
+            // Frustum culling, octree y rayo
+            ImGui::Separator();
+            ImGui::Checkbox("Frustum de las camaras", &renderer.showCameraFrustums);
+            if (renderer.cullingCameraName.empty()) {
+                ImGui::TextDisabled("Frustum culling: desactivado");
+            } else {
+                ImGui::Text("Culling con: %s", renderer.cullingCameraName.c_str());
+                ImGui::TextColored(ImVec4(0.1f, 0.8f, 0.25f, 1.0f), "Dibujadas: %d", renderer.drawnMeshes);
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.9f, 0.15f, 0.15f, 1.0f), "Descartadas: %d", renderer.culledMeshes);
+            }
+
+            ImGui::Checkbox("##octree", &renderer.debugShowOctree); ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.55f, 0.35f, 0.9f, 1.0f), "Octree: %d nodos, %d mallas",
+                               renderer.octree.GetNodeCount(), renderer.octree.GetItemCount());
+            ImGui::Checkbox("##rayo", &renderer.debugShowRay); ImGui::SameLine();
+            if (renderer.hasRay)
+                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.1f, 1.0f), "Rayo: %d candidatos (de %d)",
+                                   renderer.rayCandidates, renderer.octree.GetItemCount());
+            else
+                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.1f, 1.0f), "Rayo: haz clic en la escena");
         }
         ImGui::End();
     }
@@ -1087,7 +1125,7 @@ void Editor::DrawUI(Window& window) {
 // ─────────────────────────────────────────────
 
 // ─────────────────────────────────────────────
-//  Panel de Assets (fase 7)
+// Panel de Assets
 // ─────────────────────────────────────────────
 
 static const char* ResourceTypeName(Resource::Type type) {
@@ -1099,7 +1137,6 @@ static const char* ResourceTypeName(Resource::Type type) {
     }
 }
 
-// Tooltip con la información de un recurso (al pasar el ratón por encima)
 static void ResourceTooltip(const Resource& res) {
     if (!ImGui::IsItemHovered()) return;
     ImGui::BeginTooltip();
@@ -1112,7 +1149,7 @@ static void ResourceTooltip(const Resource& res) {
     ImGui::EndTooltip();
 }
 
-// Texto a la derecha del nombre: verde si está cargado en memoria, gris si no
+// Verde = en memoria
 static void ResourceRefLabel(const Resource& res) {
     ImGui::SameLine();
     if (res.IsLoadedToMemory())
@@ -1122,25 +1159,23 @@ static void ResourceRefLabel(const Resource& res) {
 }
 
 // ─────────────────────────────────────────────
-//  Fase 8: elegir recursos (Inspector) y arrastrarlos (Assets -> Inspector)
+// Recursos en el Inspector
 // ─────────────────────────────────────────────
 
-// Nombre para mostrar un recurso: "casa.png" o "casa.fbx - malla 66114601"
+// "casa.png" o "casa.fbx - malla <uid>"
 static std::string ResourceLabel(const Resource& res) {
     std::string name = std::filesystem::path(res.GetAssetsFile()).filename().string();
     if (res.GetType() == Resource::Type::Mesh) name += " - malla " + std::to_string(res.GetUID());
     return name;
 }
 
-// Una línea gris con los datos del recurso: UID, referencias y si está en memoria
 static void ResourceInfo(const Resource* res) {
     if (!res) return;
     ImGui::TextDisabled("UID %u | refs %u | %s", res->GetUID(), res->GetReferenceCount(),
         res->IsLoadedToMemory() ? "en memoria" : "sin cargar");
 }
 
-// Arrastrar un recurso desde el panel de Assets (se suelta en el Inspector).
-// Llamar justo después del elemento (TreeNodeEx) que se arrastra.
+// Origen de arrastre de un recurso (llamar justo despues del TreeNodeEx)
 static void DragResourceSource(const Resource& res) {
     if (ImGui::BeginDragDropSource()) {
         const UID uid = res.GetUID();
@@ -1150,8 +1185,7 @@ static void DragResourceSource(const Resource& res) {
     }
 }
 
-// Combo para elegir un recurso de un tipo. También acepta un recurso arrastrado desde Assets.
-// Devuelve true si se ha elegido OTRO recurso (queda en 'uid').
+// Combo de recursos de un tipo (tambien acepta soltar desde Assets). true si cambia.
 static bool ResourceCombo(const char* label, Resource::Type type, UID& uid, bool allowNone, ResourceManager& rm) {
     UID chosen = uid;
     const Resource* current = rm.GetResource(uid);
@@ -1161,7 +1195,6 @@ static bool ResourceCombo(const char* label, Resource::Type type, UID& uid, bool
     if (ImGui::BeginCombo(label, preview.c_str())) {
         if (allowNone && ImGui::Selectable("(ninguna)", uid == 0)) chosen = 0;
 
-        // Todos los recursos de ese tipo, ordenados por nombre
         std::vector<const Resource*> list;
         for (const auto& [id, r] : rm.GetResources()) {
             if (r->GetType() == type) list.push_back(r.get());
@@ -1177,12 +1210,11 @@ static bool ResourceCombo(const char* label, Resource::Type type, UID& uid, bool
         ImGui::EndCombo();
     }
 
-    // Soltar encima del combo un recurso arrastrado desde el panel de Assets
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("RESOURCE_UID")) {
             const UID dropped = *static_cast<const UID*>(payload->Data);
             const Resource* r = rm.GetResource(dropped);
-            if (r && r->GetType() == type) chosen = dropped;    // solo si es del tipo correcto
+            if (r && r->GetType() == type) chosen = dropped;
         }
         ImGui::EndDragDropTarget();
     }
@@ -1192,14 +1224,14 @@ static bool ResourceCombo(const char* label, Resource::Type type, UID& uid, bool
     return true;
 }
 
-// Sección "Recursos" del Inspector: qué malla y textura usa el objeto, y cambiarlas
+// Malla y textura del objeto (por UID)
 void Editor::DrawMeshResources(ComponentMesh& mesh) {
     ResourceManager& rm = renderer.resources;
-    std::vector<ModelMeshRef> refs = mesh.resourceRefs;   // copia: se edita y, si cambia, se aplica
+    std::vector<ModelMeshRef> refs = mesh.resourceRefs;
     bool changed = false;
 
     if (refs.empty()) {
-        // Primitiva u objeto vacío: no usa recursos, pero se le puede asignar una malla
+        // Sin recursos (primitiva o vacio): se le puede asignar una malla
         ImGui::TextDisabled(mesh.geometry ? "Malla propia del motor (no es un recurso)." : "Sin malla.");
         UID newMesh = 0;
         if (ResourceCombo("Asignar malla", Resource::Type::Mesh, newMesh, false, rm)) {
@@ -1218,8 +1250,7 @@ void Editor::DrawMeshResources(ComponentMesh& mesh) {
         ImGui::PopID();
     }
 
-    // Aplicar: la Geometria nueva pide los recursos nuevos y, al sustituir a la vieja,
-    // esta suelta los antiguos (sus contadores bajan; si llegan a 0, se descargan)
+    // La Geometria nueva pide los recursos nuevos y la vieja suelta los suyos
     if (changed) {
         mesh.SetMeshResources(refs);
         MarkSceneChanged();
@@ -1241,7 +1272,7 @@ void Editor::DrawAssetsPanel() {
 
     DrawAssetsFolder(ResourceManager::GetBaseDir() + "assets");
 
-    // Confirmacion de borrado (fase 7B). OpenPopup solo UNA vez, no cada frame.
+    // Confirmacion de borrado
     if (openDeleteAssetPopup) {
         ImGui::OpenPopup("Borrar asset");
         openDeleteAssetPopup = false;
@@ -1265,12 +1296,11 @@ void Editor::DrawAssetsPanel() {
     ImGui::End();
 }
 
-// Dibuja una carpeta de assets/: primero sus subcarpetas (recursivo) y después sus ficheros
+// Carpeta de assets/: subcarpetas y despues ficheros
 void Editor::DrawAssetsFolder(const std::string& dir) {
     namespace fs = std::filesystem;
     ResourceManager& rm = renderer.resources;
 
-    // 1. Leer la carpeta (solo ficheros que el motor sabe importar: nada de .meta, .max...)
     std::vector<fs::path> folders, files;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
@@ -1281,7 +1311,6 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
     std::sort(folders.begin(), folders.end());
     std::sort(files.begin(), files.end());
 
-    // 2. Subcarpetas: un nodo que se puede abrir
     for (const fs::path& folder : folders) {
         const std::string name = folder.filename().string();
         if (ImGui::TreeNodeEx(folder.generic_string().c_str(), ImGuiTreeNodeFlags_SpanAvailWidth, "[%s]", name.c_str())) {
@@ -1290,13 +1319,12 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         }
     }
 
-    // 3. Ficheros: cada uno es un recurso (lo buscamos por su ruta relativa)
     for (const fs::path& file : files) {
         const std::string relative = ResourceManager::ToRelative(file.generic_string());
         const std::string name = file.filename().string();
         Resource* res = rm.GetResource(rm.Find(relative));
 
-        // Las submallas de un modelo: recursos Mesh con el mismo fichero de assets
+        // Submallas del modelo
         std::vector<const Resource*> meshes;
         if (res && res->GetType() == Resource::Type::Model) {
             for (const auto& [uid, r] : rm.GetResources()) {
@@ -1309,19 +1337,18 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         const bool open = ImGui::TreeNodeEx(relative.c_str(), flags, "%s", name.c_str());
         if (res && res->GetType() == Resource::Type::Texture) DragResourceSource(*res);   
 
-        // Clic derecho sobre el fichero: menu para borrarlo
+        // Clic derecho: borrar
         if (ImGui::BeginPopupContextItem()) {
             const bool inUse = rm.IsAssetInUse(relative);
             if (ImGui::MenuItem("Borrar asset", nullptr, false, !inUse)) {
-                assetToDelete = relative;          // se confirma en una ventana (DrawAssetsPanel)
+                assetToDelete = relative;
                 openDeleteAssetPopup = true;
             }
             if (inUse) ImGui::TextDisabled("Se esta usando en la escena: no se puede borrar");
             ImGui::EndPopup();
         }
 
-
-        if (!res) {                                  // está en la carpeta pero no se ha podido importar
+        if (!res) {   // no importado
             ImGui::SameLine();
             ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.3f, 1.0f), "[sin importar]");
             if (open && !meshes.empty()) ImGui::TreePop();
@@ -1329,7 +1356,7 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         }
 
         ResourceTooltip(*res);
-        // Doble clic en un modelo: se añade a la escena (igual que arrastrarlo a la ventana)
+        // Doble clic en un modelo: a la escena
         if (res->GetType() == Resource::Type::Model && ImGui::IsItemHovered() &&
             ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             renderer.AddModel(relative);
@@ -1337,13 +1364,12 @@ void Editor::DrawAssetsFolder(const std::string& dir) {
         }
         ResourceRefLabel(*res);
 
-        // Submallas del modelo (hijos del nodo)
         if (open && !meshes.empty()) {
             for (const Resource* mesh : meshes) {
                 const std::string id = "Malla " + std::to_string(mesh->GetUID());
                 ImGui::TreeNodeEx(id.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_Leaf |
                     ImGuiTreeNodeFlags_NoTreePushOnOpen, "%s", id.c_str());
-                DragResourceSource(*mesh);   // fase 8   <-- AQUÍ
+                DragResourceSource(*mesh);
                 ResourceTooltip(*mesh);
                 ResourceRefLabel(*mesh);
             }
@@ -1507,6 +1533,13 @@ void Editor::DrawInspectorPanel(Window& window) {
         }
     }
 
+    // --- Componente Camara ---
+    if (ComponentCamera* camera = sel->GetComponent<ComponentCamera>()) {
+        if (ImGui::CollapsingHeader("Camara", ImGuiTreeNodeFlags_DefaultOpen)) {
+            DrawCameraSettings(*camera);
+        }
+    }
+
     // --- Componente Mesh ---
     if (ComponentMesh* mesh = sel->GetComponent<ComponentMesh>()) {
         if (ImGui::CollapsingHeader("Mesh", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1549,7 +1582,7 @@ void Editor::DrawInspectorPanel(Window& window) {
                                        ImGuiSliderFlags_Logarithmic);
                 }
             }
-            // recursos que usa el objeto (UID, referencias) y cambiarlos
+            // Recursos
             ImGui::SeparatorText("Recursos");
             DrawMeshResources(*mesh);
             ImGui::Separator();

@@ -43,6 +43,14 @@ bool Renderer::Init() {
     // 2b. Shaders GLSL
     InitShaders();
 
+    // Camara del editor (fuera de la escena)
+    editorCamera = std::make_shared<GameObject>("Camara del editor");
+    ComponentCamera* editorCam = static_cast<ComponentCamera*>(editorCamera->CreateComponent(ComponentType::CAMERA));
+    editorCam->fov = 45.0f;
+    editorCam->nearPlane = 0.1f;
+    editorCam->farPlane = 5000.0f;
+    editorCam->frustumCulling = false;
+
     // Posición inicial de la cámara
     ResetCamera();
 
@@ -102,16 +110,23 @@ void Renderer::Update(float deltaTime, bool keyboardFree) {
 
     // Actualizar los GameObjects (cada uno actualiza sus componentes y sus hijos)
     for (const auto& obj : objects) obj->Update(deltaTime);
+
+    // Si algo gira solo, el octree se rehace
+    std::function<bool(const std::shared_ptr<GameObject>&)> anyMoving = [&](const std::shared_ptr<GameObject>& obj) {
+        if (obj->transform->autoRotate) return true;
+        for (const auto& child : obj->children) if (anyMoving(child)) return true;
+        return false;
+    };
+    for (const auto& obj : objects) {
+        if (anyMoving(obj)) { octreeDirty = true; break; }
+    }
 }
 
 // ─────────────────────────────────────────────
 //  Gestión de Escena
 // ─────────────────────────────────────────────
 
-// Crea un GameObject para un nodo del FBX y, recursivamente, para todos sus hijos.
-// La matriz local del nodo se pasa a Posición / Rotación / Escala del Transform, para que
-// se pueda editar desde el Inspector igual que cualquier objeto.
-// Fase 6: las mallas y texturas vienen del ResourceManager (por UID), no del FBX.
+// Crea el GameObject de un nodo del modelo y de sus hijos
 static std::shared_ptr<GameObject> CreateNodeObject(const ModelNodeData& node, const std::string& path,
     GameObject* parent) {
     auto obj = std::make_shared<GameObject>(node.name, parent);
@@ -129,6 +144,7 @@ static std::shared_ptr<GameObject> CreateNodeObject(const ModelNodeData& node, c
 }
 
 bool Renderer::AddModel(const std::string& path) {
+    octreeDirty = true;
     // Extraer el nombre de fichero sin directorios
     std::string fileName = path;
     size_t lastSlash = fileName.find_last_of("/\\");
@@ -136,9 +152,9 @@ bool Renderer::AddModel(const std::string& path) {
         fileName = fileName.substr(lastSlash + 1);
     }
 
-    // 1. El modelo como recurso: se importa si hace falta (o solo se registra si ya está en Library)
+    // Modelo como recurso (se importa o se registra)
     const UID modelUID = resources.ImportOrRegister(ResourceManager::ToRelative(path));
-    Resource* res = resources.RequestResource(modelUID);   // lee el .model (no el FBX)
+    Resource* res = resources.RequestResource(modelUID);
     if (!res || res->GetType() != Resource::Type::Model) {
         if (res) resources.ReleaseResource(modelUID);
         LOG("Error al cargar modelo desde: %s", path.c_str());
@@ -147,8 +163,7 @@ bool Renderer::AddModel(const std::string& path) {
     const ResourceModel& model = static_cast<const ResourceModel&>(*res);
     const ModelNodeData& rootNode = model.root;
 
-    // 2. Objeto raíz con el nombre del fichero. Su baseTransform centra y escala el modelo
-    //    entero (con el centro y el radio guardados en el .model); debajo cuelgan sus nodos.
+    // Raiz: centra y escala el modelo con el centro y radio del .model
     auto obj = std::make_shared<GameObject>(fileName);
     obj->filePath = path;
     if (!rootNode.meshes.empty()) obj->mesh->SetMeshResources(rootNode.meshes);
@@ -159,8 +174,7 @@ bool Renderer::AddModel(const std::string& path) {
         obj->children.push_back(CreateNodeObject(childNode, path, obj.get()));
     }
 
-    // 3. El árbol del modelo ya está copiado en los GameObjects: se suelta el .model
-    //    (las mallas y texturas siguen pedidas por cada GameObject)
+    // Los GameObjects ya tienen sus mallas: se suelta el .model
     resources.ReleaseResource(modelUID);
 
     // Si ya hay otros objetos en la escena, colocarlo ligeramente al lado
@@ -194,6 +208,7 @@ bool Renderer::ApplyTextureToSelected(const std::string& path) {
 }
 
 void Renderer::DuplicateSelected() {
+    octreeDirty = true;
     if (!selectedObject) return;
 
     GameObject* parent = selectedObject->parent;
@@ -212,6 +227,7 @@ void Renderer::DuplicateSelected() {
 }
 
 void Renderer::DeleteSelected() {
+    octreeDirty = true;
     if (!selectedObject) return;
 
     LOG("Eliminando objeto: %s", selectedObject->name.c_str());
@@ -240,6 +256,7 @@ void Renderer::DeleteSelected() {
 }
 
 void Renderer::ClearScene() {
+    octreeDirty = true;
     objects.clear();
     selectedObject.reset();
     LOG("Escena vaciada.");
@@ -298,6 +315,7 @@ std::shared_ptr<GameObject> Renderer::CreateEmptyObject(GameObject* parent) {
 }
 
 bool Renderer::ReparentObject(GameObject* obj, GameObject* newParent, int index) {
+    octreeDirty = true;
     if (!obj) return false;
     // No se puede meter un objeto dentro de sí mismo ni de uno de sus hijos (crearía un ciclo)
     if (newParent && IsSelfOrDescendant(newParent, obj)) return false;
@@ -432,10 +450,31 @@ void Renderer::FocusSelected() {
     } else {
         center = glm::vec3(WorldMatrix(selectedObject.get())[3]);   // GameObject vacío sin hijos
     }
-    // Con un FOV de 45º, a radius / sin(22.5º) la esfera envolvente cabe en pantalla
-    const float dist = radius / std::sin(glm::radians(22.5f)) * 1.1f;
+    // Distancia para que la esfera quepa con el FOV actual
+    const float dist = radius / std::sin(glm::radians(GetEditorCamera()->fov * 0.5f)) * 1.1f;
     PlaceCameraAround(center, dist);
     LOG("Camara enfocada en: %s", selectedObject->name.c_str());
+}
+
+// Controles -> Transform de la camara del editor (rotation = -pitch, yaw)
+void Renderer::SyncEditorCamera() {
+    editorCamera->transform->position = cameraPosition;
+    editorCamera->transform->rotation = glm::vec3(-cameraPitch, cameraYaw, 0.0f);
+}
+
+// Camara de la escena, en la posicion de la del editor
+std::shared_ptr<GameObject> Renderer::CreateCameraObject() {
+    auto obj = std::make_shared<GameObject>("Camara");
+    ComponentCamera* camera = static_cast<ComponentCamera*>(obj->CreateComponent(ComponentType::CAMERA));
+    camera->nearPlane = 0.05f;
+    camera->farPlane = 3.0f;   // escena normalizada (radio ~1)
+    obj->transform->position = cameraPosition;
+    obj->transform->rotation = glm::vec3(-cameraPitch, cameraYaw, 0.0f);
+
+    objects.push_back(obj);
+    selectedObject = obj;
+    LOG("Camara creada en la escena");
+    return obj;
 }
 
 void Renderer::ResetCamera() {
@@ -457,18 +496,36 @@ void Renderer::Render(const Window& window) {
     glClearColor(clearColor.r, clearColor.g, clearColor.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    // Matriz de Proyección Perspectiva
-    float aspect = (float)window.GetWidth() / (float)window.GetHeight();
-    glm::mat4 projection = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 5000.0f);
+    // Proyeccion y vista de la camara del editor
+    SyncEditorCamera();
+    const ComponentCamera* camera = GetEditorCamera();
+    const float aspect = (float)window.GetWidth() / (float)(std::max)(window.GetHeight(), 1u);
+    glm::mat4 projection = camera->GetProjectionMatrix(aspect);
     glMatrixMode(GL_PROJECTION);
     glLoadMatrixf(glm::value_ptr(projection));
 
-    // Matriz de Vista (Cámara Orbital)
-    const glm::vec3 cameraPos = cameraPosition;
-    glm::mat4 view = glm::lookAt(cameraPos, cameraPos + GetCameraForward(), glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::vec3 cameraPos = camera->GetPosition();
+    glm::mat4 view = camera->GetViewMatrix();
     lastView = view;
     lastProjection = projection;
     lastCameraPos = cameraPos;
+    lastAspect = aspect;
+
+    // Camara que descarta y objetos dentro de su frustum (via octree)
+    cullingCamera = FindCullingCamera();
+    RebuildOctreeIfDirty();
+    frustumVisible.clear();
+    if (cullingCamera) {
+        cullingFrustum = cullingCamera->GetFrustum(aspect);
+        std::vector<const Octree::Item*> inside;
+        octree.CollectInFrustum(cullingFrustum, inside);
+        for (const Octree::Item* item : inside) {
+            if (auto obj = item->object.lock()) frustumVisible.insert(obj.get());
+        }
+    }
+    cullingCameraName = cullingCamera ? cullingCamera->GetOwner()->name : std::string();
+    drawnMeshes = 0;
+    culledMeshes = 0;
 
     glMatrixMode(GL_MODELVIEW);
     glLoadMatrixf(glm::value_ptr(view));
@@ -496,6 +553,14 @@ void Renderer::Render(const Window& window) {
     if (showScene && debugMode && !objects.empty()) {
         RenderDebug(view);
     }
+
+    // Pirámide (frustum) de las cámaras de la escena
+    if (showScene && showCameraFrustums) {
+        RenderCameraFrustums();
+    }
+
+    // El puntero solo vale durante este frame (la cámara se podría borrar desde el editor)
+    cullingCamera = nullptr;
 }
 
 // ─────────────────────────────────────────────
@@ -593,7 +658,15 @@ void Renderer::RenderNode(const std::shared_ptr<GameObject>& obj, const glm::mat
     const bool showTex   = (inheritedShowTexture && obj->texture->showTexture) || obj->texture->useCheckerTexture;
     const bool wireframe = inheritedWireframe || obj->mesh->wireframe;
 
-    if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty()) {
+    // Frustum culling
+    const bool hasMesh = obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty();
+    const bool culled = hasMesh && IsOutsideFrustum(*obj);
+    if (hasMesh) {
+        if (culled) ++culledMeshes;
+        else ++drawnMeshes;
+    }
+
+    if (hasMesh && !culled) {
         // Modo Wireframe por objeto o global (vale para los dos caminos)
         glPolygonMode(GL_FRONT_AND_BACK, (wireframe || globalWireframe) ? GL_LINE : GL_FILL);
 
@@ -700,6 +773,90 @@ static void AccumulateWorldAABB(const GameObject* o, const glm::mat4& world, boo
             AccumulateWorldAABB(child.get(), world * LocalMatrix(*child), true, mn, mx, any);
         }
     }
+}
+
+// ─────────────────────────────────────────────
+// Frustum culling y octree
+// ─────────────────────────────────────────────
+
+ComponentCamera* Renderer::FindCullingCamera() const {
+    // Primera camara visible de la escena con culling activo
+    std::function<ComponentCamera*(const std::shared_ptr<GameObject>&)> find =
+        [&](const std::shared_ptr<GameObject>& obj) -> ComponentCamera* {
+            if (!obj || !obj->visible) return nullptr;
+            ComponentCamera* camera = obj->GetComponent<ComponentCamera>();
+            if (camera && camera->IsActive() && camera->frustumCulling) return camera;
+            for (const auto& child : obj->children) {
+                if (ComponentCamera* found = find(child)) return found;
+            }
+            return nullptr;
+        };
+    for (const auto& obj : objects) {
+        if (ComponentCamera* found = find(obj)) return found;
+    }
+    // Si no hay, la del editor
+    ComponentCamera* editorCam = GetEditorCamera();
+    return editorCam->frustumCulling ? editorCam : nullptr;
+}
+
+bool Renderer::IsOutsideFrustum(const GameObject& obj) const {
+    if (!cullingCamera || octreeObjects.count(&obj) == 0) return false;
+    return frustumVisible.count(&obj) == 0;
+}
+
+void Renderer::RebuildOctreeIfDirty() {
+    if (!octreeDirty) return;
+    octreeDirty = false;
+
+    std::vector<Octree::Item> items;
+    octreeObjects.clear();
+    std::function<void(const std::shared_ptr<GameObject>&, const glm::mat4&)> collect =
+        [&](const std::shared_ptr<GameObject>& obj, const glm::mat4& parentWorld) {
+            if (!obj) return;
+            const glm::mat4 world = parentWorld * LocalMatrix(*obj);
+            glm::vec3 lmin, lmax;
+            if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty() &&
+                obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) {
+                glm::vec3 corners[8];
+                BoxCorners(lmin, lmax, world, corners);
+                Octree::Item item;
+                item.object = obj;
+                item.min = glm::vec3(FLT_MAX);
+                item.max = glm::vec3(-FLT_MAX);
+                for (const auto& p : corners) { item.min = glm::min(item.min, p); item.max = glm::max(item.max, p); }
+                items.push_back(item);
+                octreeObjects.insert(obj.get());
+            }
+            for (const auto& child : obj->children) collect(child, world);
+        };
+    for (const auto& obj : objects) collect(obj, glm::mat4(1.0f));
+    octree.Build(std::move(items));
+}
+
+void Renderer::RenderCameraFrustums() {
+    glPushAttrib(GL_ENABLE_BIT | GL_LINE_BIT | GL_CURRENT_BIT);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadMatrixf(glm::value_ptr(lastView));
+
+    std::function<void(const std::shared_ptr<GameObject>&)> draw = [&](const std::shared_ptr<GameObject>& obj) {
+        if (!obj || !obj->visible) return;
+        if (const ComponentCamera* camera = obj->GetComponent<ComponentCamera>()) {
+            glm::vec3 corners[8];
+            camera->GetFrustumCorners(lastAspect, corners);
+            // Amarillo = la que descarta
+            const glm::vec3 color = (camera == cullingCamera) ? glm::vec3(1.0f, 0.85f, 0.2f) : glm::vec3(0.75f);
+            DrawBoxEdges(corners, color, obj == selectedObject ? 2.5f : 1.5f);
+        }
+        for (const auto& child : obj->children) draw(child);
+    };
+    for (const auto& obj : objects) draw(obj);
+
+    glPopMatrix();
+    glPopAttrib();
 }
 
 bool Renderer::ComputeWorldAABB(const GameObject* obj, bool includeChildren, glm::vec3& outMin, glm::vec3& outMax) const {
@@ -827,35 +984,40 @@ void Renderer::PickAt(float x, float y, float windowWidth, float windowHeight, b
     const glm::vec3 rayOrigin(nearP);
     const glm::vec3 rayDir = glm::normalize(glm::vec3(farP) - glm::vec3(nearP));
 
-    // 2) Recorrer la escena buscando el impacto más cercano.
-    //    El rayo se pasa al espacio local de cada nodo SIN normalizar la dirección,
-    //    así la t del impacto es la misma que en el mundo y se pueden comparar.
+    // 2) Candidatos del octree (caja tocada por el rayo); con ellos, caja local y triangulos
+    RebuildOctreeIfDirty();
+    std::vector<const Octree::Item*> candidates;
+    octree.CollectOnRay(rayOrigin, rayDir, candidates);
+    rayCandidates = (int)candidates.size();
+
     std::shared_ptr<GameObject> best;
     float bestT = FLT_MAX;
-    std::function<void(const std::shared_ptr<GameObject>&, const glm::mat4&)> visit =
-        [&](const std::shared_ptr<GameObject>& obj, const glm::mat4& parentWorld) {
-            if (!obj || !obj->visible) return;   // lo oculto no se puede seleccionar
-            const glm::mat4 world = parentWorld * LocalMatrix(*obj);
+    for (const Octree::Item* item : candidates) {
+        std::shared_ptr<GameObject> obj = item->object.lock();
+        if (!obj || !obj->IsVisibleInHierarchy()) continue;
+        glm::vec3 lmin, lmax;
+        if (!obj->mesh->geometry || !obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) continue;
 
-            glm::vec3 lmin, lmax;
-            if (obj->mesh->geometry && obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) {
-                const glm::mat4 invWorld = glm::inverse(world);
-                const glm::vec3 lo = glm::vec3(invWorld * glm::vec4(rayOrigin, 1.0f));
-                const glm::vec3 ld = glm::vec3(invWorld * glm::vec4(rayDir, 0.0f));
+        // Rayo en local sin normalizar: t igual que en el mundo
+        const glm::mat4 invWorld = glm::inverse(obj->GetWorldMatrix());
+        const glm::vec3 lo = glm::vec3(invWorld * glm::vec4(rayOrigin, 1.0f));
+        const glm::vec3 ld = glm::vec3(invWorld * glm::vec4(rayDir, 0.0f));
 
-                // Primero la caja (rápido); sólo si la toca se comprueban los triángulos
-                float tBox = 0.0f;
-                if (RayAABB(lo, ld, lmin, lmax, tBox) && tBox < bestT) {
-                    float tTri = 0.0f;
-                    if (obj->mesh->geometry->RaycastLocal(obj->mesh->meshIndices, lo, ld, tTri) && tTri < bestT) {
-                        bestT = tTri;
-                        best = obj;
-                    }
-                }
+        float tBox = 0.0f;
+        if (RayAABB(lo, ld, lmin, lmax, tBox) && tBox < bestT) {
+            float tTri = 0.0f;
+            if (obj->mesh->geometry->RaycastLocal(obj->mesh->meshIndices, lo, ld, tTri) && tTri < bestT) {
+                bestT = tTri;
+                best = obj;
             }
-            for (const auto& child : obj->children) visit(child, world);
-        };
-    for (const auto& obj : objects) visit(obj, glm::mat4(1.0f));
+        }
+    }
+
+    // Rayo para el modo debug
+    hasRay = true;
+    rayHit = (best != nullptr);
+    rayStart = rayOrigin;
+    rayEnd = rayHit ? rayOrigin + rayDir * bestT : glm::vec3(farP);
 
     // 3) Seleccionar
     if (!best) {
@@ -892,6 +1054,27 @@ void Renderer::RenderDebug(const glm::mat4& view) {
         RenderDebugNode(obj, glm::mat4(1.0f), false, mn, mx);
     }
 
+    if (debugShowOctree) {
+        glLineWidth(1.0f);
+        octree.Draw(glm::vec3(0.55f, 0.35f, 0.9f));
+    }
+
+    if (debugShowRay && hasRay) {
+        glLineWidth(2.0f);
+        glBegin(GL_LINES);
+        glColor3f(1.0f, 0.5f, 0.1f);
+        glVertex3f(rayStart.x, rayStart.y, rayStart.z);
+        glVertex3f(rayEnd.x, rayEnd.y, rayEnd.z);
+        if (rayHit) {
+            const float s = 0.02f;
+            glColor3f(1.0f, 1.0f, 0.2f);
+            glVertex3f(rayEnd.x - s, rayEnd.y, rayEnd.z); glVertex3f(rayEnd.x + s, rayEnd.y, rayEnd.z);
+            glVertex3f(rayEnd.x, rayEnd.y - s, rayEnd.z); glVertex3f(rayEnd.x, rayEnd.y + s, rayEnd.z);
+            glVertex3f(rayEnd.x, rayEnd.y, rayEnd.z - s); glVertex3f(rayEnd.x, rayEnd.y, rayEnd.z + s);
+        }
+        glEnd();
+    }
+
     glPopMatrix();
     glPopAttrib();
 }
@@ -922,8 +1105,10 @@ bool Renderer::RenderDebugNode(const std::shared_ptr<GameObject>& obj, const glm
             DrawBoxEdges(corners, isSelected ? glm::vec3(1.0f, 0.95f, 0.4f) : glm::vec3(0.9f, 0.75f, 0.1f), width);
         }
         if (draw && debugShowAABB) {
-            // AABB: la caja más pequeña alineada con los ejes del mundo que contiene la OBB
-            DrawAABB(outMin, outMax, isSelected ? glm::vec3(0.5f, 1.0f, 0.5f) : glm::vec3(0.1f, 0.8f, 0.25f), width);
+            // AABB: verde = dentro del frustum, rojo = descartada
+            glm::vec3 color = isSelected ? glm::vec3(0.5f, 1.0f, 0.5f) : glm::vec3(0.1f, 0.8f, 0.25f);
+            if (IsOutsideFrustum(*obj)) color = isSelected ? glm::vec3(1.0f, 0.55f, 0.55f) : glm::vec3(0.9f, 0.15f, 0.15f);
+            DrawAABB(outMin, outMax, color, width);
         }
     }
 
@@ -1004,6 +1189,7 @@ void Renderer::InitShaders() {
 }
 
 void Renderer::AddPrimitive(PrimitiveType type) {
+    octreeDirty = true;
     auto geom = std::make_shared<Geometria>();
     if (!geom->CreatePrimitive(type)) {
         LOG("Error al crear la primitiva %s", Geometria::PrimitiveName(type));

@@ -58,7 +58,7 @@ public:
     // Deshacer / rehacer (Ctrl+Z / Ctrl+Y)
     void Undo();
     void Redo();
-    // Avisa de un cambio hecho fuera de ImGui (teclas Supr, Ctrl+D, soltar un fichero...)
+    // Cambio hecho fuera de ImGui (teclas, ficheros soltados...)
     void MarkSceneChanged() { sceneChanged = true; }
 
 private:
@@ -72,8 +72,8 @@ private:
     void DrawAboutWindow();
     void DrawShaderEditor();
     void DrawAssetsPanel();
-    void DrawAssetsFolder(const std::string& dir);   // una carpeta de assets/ (recursiva)
-    void DrawMeshResources(ComponentMesh& mesh);   // Inspector: recursos del objeto (fase 8)
+    void DrawAssetsFolder(const std::string& dir);
+    void DrawMeshResources(ComponentMesh& mesh);
     void CompileShaderFromEditor();
     void CopyShaderSourcesToEditor();
 
@@ -88,8 +88,8 @@ private:
     bool showAbout = false;
     bool showShaderEditor = false;
     bool showAssets = true;
-    std::string assetToDelete;            // asset pendiente de confirmar el borrado
-    bool openDeleteAssetPopup = false;    // abrir la ventana de confirmación (solo una vez)
+    std::string assetToDelete;
+    bool openDeleteAssetPopup = false;
 
     // Acciones pedidas desde el menú contextual de la jerarquía.
     // Se ejecutan al terminar de dibujar el árbol para no modificarlo mientras se recorre.
@@ -145,12 +145,12 @@ private:
     bool showLoadModal = false;
 
     // Deshacer / rehacer
-    void UpdateUndoHistory();          // decide cuándo hacer la foto (Commit)
-    uint32_t SelectedUID() const;      // UID del objeto seleccionado (0 = ninguno)
-    void SelectByUID(uint32_t uid);    // seleccionar un objeto por su UID
+    void UpdateUndoHistory();
+    uint32_t SelectedUID() const;
+    void SelectByUID(uint32_t uid);
 
     UndoSystem undo;
-    bool sceneChanged = false;         // hay un cambio pendiente de guardar
-    bool wasItemActive = false;        // el frame anterior se estaba usando un control de ImGui
-    int pendingHistoryStep = 0;        // -1 = deshacer, +1 = rehacer (pedido desde el menú)
+    bool sceneChanged = false;
+    bool wasItemActive = false;
+    int pendingHistoryStep = 0;   // -1 deshacer, +1 rehacer
 };

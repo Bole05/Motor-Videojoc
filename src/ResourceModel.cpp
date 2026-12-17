@@ -8,7 +8,6 @@ using json = nlohmann::json;
 
 namespace {
 
-    // Nodo -> JSON (recursiva, como GameObjectToJson del serializador)
     json NodeToJson(const ModelNodeData& node) {
         json j;
         j["name"] = node.name;
@@ -30,7 +29,6 @@ namespace {
         return j;
     }
 
-    // JSON -> Nodo (recursiva, como GameObjectFromJson)
     ModelNodeData NodeFromJson(const json& j) {
         ModelNodeData node;
         node.name = j.value("name", std::string("Nodo"));
@@ -50,7 +48,7 @@ namespace {
         return node;
     }
 
-} // namespace
+}
 
 bool ResourceModel::SaveToFile(const std::string& path) const {
     json j;

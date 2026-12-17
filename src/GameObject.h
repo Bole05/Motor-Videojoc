@@ -9,6 +9,7 @@
 #include "ComponentTransform.h"
 #include "ComponentMesh.h"
 #include "ComponentTexture.h"
+#include "ComponentCamera.h"
 
 // GameObject: un objeto de la escena formado por componentes.
 // Cuando se importa un FBX se crea un GameObject por cada nodo del fichero, formando un árbol:

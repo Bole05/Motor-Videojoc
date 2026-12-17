@@ -23,10 +23,9 @@ public:
     unsigned int GetTriangleCount() const;
 
     void CopyFrom(const ComponentMesh& other);
-    // Fase 6: usa estas mallas y texturas del ResourceManager (por UID).
-   // Crea una Geometria propia que pide los recursos (contador +1) y los suelta al destruirse.
+    // Usa mallas y texturas del ResourceManager por UID
     bool SetMeshResources(const std::vector<ModelMeshRef>& refs);
-    std::vector<ModelMeshRef> resourceRefs;   // vacío = la malla no viene de recursos (primitiva...)
+    std::vector<ModelMeshRef> resourceRefs;   // vacio = no viene de recursos
 
     std::shared_ptr<Geometria> geometry;     // nullptr = GameObject vacío (sin malla)
     std::vector<unsigned int> meshIndices;

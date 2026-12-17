@@ -32,22 +32,21 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         return glm::vec3((*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>());
     }
 
-    // "C:/.../build/Debug/assets/Street/x.fbx"  ->  "assets/Street/x.fbx"
+    // Ruta absoluta -> relativa a la carpeta del ejecutable
     std::string MakeRelativePath(const std::string& path) {
-        if (path.empty() || path.rfind("(primitiva)", 0) == 0) return path;   // vacío o primitiva: tal cual
+        if (path.empty() || path.rfind("(primitiva)", 0) == 0) return path;
 
         fs::path p = fs::path(path).lexically_normal();
         if (const char* base = SDL_GetBasePath()) {
-            // SDL_GetBasePath termina en '\', parent_path() lo quita
             const fs::path baseDir = fs::path(base).lexically_normal().parent_path();
             const fs::path rel = p.lexically_relative(baseDir);
             if (!rel.empty() && *rel.begin() != "..") return rel.generic_string();
         }
-        return p.generic_string();   // no está dentro de la carpeta del motor: se deja absoluta
+        return p.generic_string();
 
     }
 
-    // "assets/Street/x.fbx" -> busca en la carpeta de trabajo y, si no, junto al .exe
+    // Ruta relativa -> absoluta (carpeta de trabajo o junto al .exe)
     std::string ResolvePath(const std::string& path) {
         std::error_code ec;
         if (fs::exists(path, ec)) return path;
@@ -55,7 +54,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
             const std::string candidate = std::string(base) + path;
             if (fs::exists(candidate, ec)) return candidate;
         }
-        return "";   // no se encuentra
+        return "";
     }
 
     //convertir una matrix de 4x4 en forma array, para que la libreria se entienda
@@ -89,11 +88,11 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         t["baseTransform"] = Mat4ToJson(obj.transform->baseTransform);
         j["transform"] = t;
 
-        // Mesh: sólo DE DÓNDE sale la malla, no los vértices
+        // Mesh: de donde sale, no los vertices
         json m;
 
         if (!obj.mesh->resourceRefs.empty()) {
-            // la malla viene de recursos -> se guardan sus UIDs (malla + textura)
+            // Recursos: UIDs de malla y textura
             json refs = json::array();
             for (const ModelMeshRef& ref : obj.mesh->resourceRefs) {
                 json r;
@@ -119,7 +118,17 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         tx["useCheckerTexture"] = obj.texture->useCheckerTexture;
         j["texture"] = tx;
 
-        // Hijos: la misma función para cada uno
+        // Camara (opcional)
+        if (const ComponentCamera* camera = obj.GetComponent<ComponentCamera>()) {
+            json c;
+            c["fov"] = camera->fov;
+            c["near"] = camera->nearPlane;
+            c["far"] = camera->farPlane;
+            c["culling"] = camera->frustumCulling;
+            j["camera"] = c;
+        }
+
+        // Hijos
         json children = json::array();
         for (const auto& child : obj.children) {
             children.push_back(GameObjectToJson(*child));
@@ -129,7 +138,6 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
     }
 
     std::shared_ptr<Geometria> GetGeometry(const std::string& source, SceneResourceCache& cache) {
-        // ¿Ya la hemos cargado? Se reutiliza
         if (auto it = cache.geometries.find(source); it != cache.geometries.end()) return it->second;
 
         auto geom = std::make_shared<Geometria>();
@@ -137,7 +145,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
 
         const std::string prefix = "(primitiva) ";
         if (source.rfind(prefix, 0) == 0) {
-            // Primitiva: buscar qué tipo es por su nombre ("Cubo", "Esfera"...)
+            // Primitiva: por su nombre
             const std::string name = source.substr(prefix.size());
             const PrimitiveType types[] = { PrimitiveType::Cube, PrimitiveType::Sphere, PrimitiveType::Cylinder,
                                             PrimitiveType::Cone, PrimitiveType::Plane, PrimitiveType::Pyramid };
@@ -193,22 +201,30 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
 
             const std::string source = m.value("source", std::string());
             if (m.contains("resources") && m["resources"].is_array() && !m["resources"].empty()) {
-                // mallas y texturas por UID -> las da el ResourceManager
+                // Recursos por UID
                 std::vector<ModelMeshRef> refs;
                 for (const auto& r : m["resources"]) refs.push_back({ r.value("mesh", 0u), r.value("texture", 0u) });
                 obj->mesh->SetMeshResources(refs);
             }
-
-            if (!source.empty()) {
+            else if (!source.empty()) {
                 obj->mesh->geometry = GetGeometry(source, cache);
                 if (obj->mesh->geometry && m.contains("meshIndices")) {
                     for (const auto& idx : m["meshIndices"]) {
                         const unsigned int i = idx.get<unsigned int>();
-                        // Sólo submallas que existan de verdad (por si el FBX ha cambiado)
                         if (i < obj->mesh->geometry->GetMeshCount()) obj->mesh->meshIndices.push_back(i);
                     }
                 }
             }
+        }
+
+        // Cámara
+        if (j.contains("camera")) {
+            const json& c = j["camera"];
+            auto* camera = static_cast<ComponentCamera*>(obj->CreateComponent(ComponentType::CAMERA));
+            camera->fov = c.value("fov", 60.0f);
+            camera->nearPlane = c.value("near", 0.1f);
+            camera->farPlane = c.value("far", 100.0f);
+            camera->frustumCulling = c.value("culling", true);
         }
 
         // Textura
@@ -220,7 +236,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
             if (!texPath.empty()) obj->texture->overrideTexture = GetTexture(texPath, cache);
         }
 
-        // Hijos: la misma función, con ESTE objeto como padre
+        // Hijos
         if (j.contains("children")) {
             for (const auto& child : j["children"]) {
                 obj->children.push_back(GameObjectFromJson(child, obj.get(), cache));
@@ -228,7 +244,6 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         }
         return obj;
     }
-
 
     json SceneToJson(const SceneList& scene) {
         json root;
@@ -256,7 +271,7 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
     }
 
  }
-   
+
 // Guardar Modificación
 bool SceneSerializer::SaveToFile(const std::string& path, const SceneList& scene) {
 
@@ -294,29 +309,28 @@ bool SceneSerializer::LoadFromFile(const std::string& path, SceneList& outScene,
 }
 
 std::shared_ptr<GameObject> SceneSerializer::FindByUID(const SceneList& scene, uint32_t uid) {
-    if (uid == 0) return nullptr;                       // 0 = "ningún objeto"
+    if (uid == 0) return nullptr;
     for (const auto& obj : scene) {
-        if (obj->uid == uid) return obj;                // es este
-        if (auto found = FindByUID(obj->children, uid)) // ¿está en sus hijos?
+        if (obj->uid == uid) return obj;
+        if (auto found = FindByUID(obj->children, uid))
             return found;
     }
-    return nullptr;                                     // no está en la escena
+    return nullptr;
 }
 
 std::string SceneSerializer::ToString(const SceneList& scene) {
-    // -1 = todo en una sola línea, sin espacios: ocupa menos memoria
     return SceneToJson(scene).dump(-1, ' ',false,json::error_handler_t::replace);
 }
 
 bool SceneSerializer::FromString(const std::string& text, SceneList& outScene, SceneResourceCache& cache) {
-    const json root = json::parse(text, nullptr, false);   // false = no lanzar excepción
-    if (root.is_discarded()) return false;                 // el texto no era un JSON válido
+    const json root = json::parse(text, nullptr, false);
+    if (root.is_discarded()) return false;
     return SceneFromJson(root, outScene, cache);
 }
 
 void SceneSerializer::CollectResources(const SceneList& scene, SceneResourceCache& cache) {
     for (const auto& obj : scene) {
-        if (obj->mesh->geometry && !obj->mesh->geometry->IsFromResources()) {   // las de recursos no van a la caché
+        if (obj->mesh->geometry && !obj->mesh->geometry->IsFromResources()) {
             cache.geometries.emplace(MakeRelativePath(obj->mesh->geometry->GetFilePath()),
                 obj->mesh->geometry);
         }
@@ -324,6 +338,6 @@ void SceneSerializer::CollectResources(const SceneList& scene, SceneResourceCach
             cache.textures.emplace(MakeRelativePath(obj->texture->overrideTexture->GetPath()),
                 obj->texture->overrideTexture);
         }
-        CollectResources(obj->children, cache);   // y lo mismo con sus hijos
+        CollectResources(obj->children, cache);
     }
 }

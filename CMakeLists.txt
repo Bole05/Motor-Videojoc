@@ -67,6 +67,10 @@ set(MOTOR_SOURCES
     src/ComponentMesh.cpp
     src/ComponentTexture.h
     src/ComponentTexture.cpp
+    src/ComponentCamera.h
+    src/ComponentCamera.cpp
+    src/Octree.h
+    src/Octree.cpp
     # --- Editor (interfaz con ImGui) ---
     src/Editor.h
     src/Editor.cpp

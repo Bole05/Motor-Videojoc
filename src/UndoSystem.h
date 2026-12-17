@@ -12,16 +12,15 @@ public:
 
     explicit UndoSystem(size_t maxSteps = 50) : maxSteps(maxSteps) {}
 
-    // Borra el historial y toma la escena actual como punto de partida
+    // Empieza el historial con la escena actual
     void Reset(const SceneList& scene, uint32_t selectedUID);
 
-    // Si la escena ha cambiado desde la ¨²ltima foto, guarda la anterior. true = hab¨ªa cambios
+    // Guarda un paso si la escena ha cambiado
     bool Commit(const SceneList& scene, uint32_t selectedUID);
 
-    // Apunta qu¨¦ est¨¢ seleccionado ahora (sin crear un paso de deshacer)
     void TrackSelection(uint32_t selectedUID) { baseline.selectedUID = selectedUID; }
 
-    // selectedUID: entra la selecci¨®n actual, sale la del estado restaurado
+    // selectedUID: entra la seleccion actual, sale la restaurada
     bool Undo(SceneList& scene, uint32_t& selectedUID);
     bool Redo(SceneList& scene, uint32_t& selectedUID);
 
@@ -33,19 +32,18 @@ public:
     SceneResourceCache& GetCache() { return cache; }
 
 private:
-    // Una "foto" de la escena
+    // Foto de la escena
     struct Snapshot {
-        std::string scene;          // la escena en texto (ToString)
-        uint32_t selectedUID = 0;   // qu¨¦ objeto estaba seleccionado
+        std::string scene;
+        uint32_t selectedUID = 0;
     };
 
-    // Undo y Redo hacen lo mismo, cambiando qu¨¦ mont¨®n es cu¨¢l
     bool Step(std::deque<Snapshot>& from, std::deque<Snapshot>& to,
         SceneList& scene, uint32_t& selectedUID);
 
-    std::deque<Snapshot> undoStack;   // mont¨®n de deshacer
-    std::deque<Snapshot> redoStack;   // mont¨®n de rehacer
-    Snapshot baseline;                // la foto en la mano (estado actual)
-    SceneResourceCache cache;         // el almac¨¦n de mallas (parte A)
-    size_t maxSteps;                  // m¨¢ximo de pasos guardados
+    std::deque<Snapshot> undoStack;
+    std::deque<Snapshot> redoStack;
+    Snapshot baseline;   // estado actual
+    SceneResourceCache cache;
+    size_t maxSteps;
 };
