@@ -1,5 +1,28 @@
 cmake_minimum_required(VERSION 3.15)
 
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE OR NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
+    set(VCPKG_CANDIDATES
+        "$ENV{VCPKG_ROOT}"
+        "$ENV{USERPROFILE}/Desktop/vcpkg"
+        "$ENV{USERPROFILE}/vcpkg"
+        "C:/vcpkg"
+        "C:/src/vcpkg"
+    )
+    foreach(dir IN LISTS VCPKG_CANDIDATES)
+        if(NOT dir STREQUAL "" AND EXISTS "${dir}/scripts/buildsystems/vcpkg.cmake")
+            set(CMAKE_TOOLCHAIN_FILE "${dir}/scripts/buildsystems/vcpkg.cmake" CACHE FILEPATH "vcpkg toolchain" FORCE)
+            break()
+        endif()
+    endforeach()
+    if(NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
+        message(FATAL_ERROR
+            "No se encuentra vcpkg. Define la variable de entorno VCPKG_ROOT con su carpeta, por ejemplo:\n"
+            "  [Environment]::SetEnvironmentVariable(\"VCPKG_ROOT\", \"C:\\Users\\TU_USUARIO\\Desktop\\vcpkg\", \"User\")")
+    endif()
+endif()
+message(STATUS "vcpkg: ${CMAKE_TOOLCHAIN_FILE}")
+
+
 project(Motor)
 
 set(CMAKE_CXX_STANDARD 17)
