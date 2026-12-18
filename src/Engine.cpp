@@ -4,6 +4,7 @@
 #include "ResourceMesh.h"
 #include <glad/glad.h>
 #include <fmt/core.h>
+#include <exception>
 #include "Log.h"
 
 // ─────────────────────────────────────────────
@@ -21,6 +22,8 @@ Engine::~Engine() {
 // ─────────────────────────────────────────────
 
 bool Engine::Init() {
+    started = true;
+
     // 1. Crear ventana y contexto OpenGL
     if (!window.Init("Motor 3D - Model Viewer & Editor", 1280, 720, true, false)) {
         return false;
@@ -64,14 +67,25 @@ bool Engine::Init() {
 //  Run: bucle principal
 // ─────────────────────────────────────────────
 
-void Engine::Run() {
+bool Engine::Run() {
     isRunning = true;
+    bool ok = true;
     while (isRunning) {
         const Uint64 frameStart = SDL_GetTicksNS();
 
-        ProcessInput();
-        Update();
-        Render();
+        try {
+            ProcessInput();
+            if (!Update() || !Render()) {
+                LOG("Error en el frame: se para el motor.");
+                ok = false;
+                break;
+            }
+        }
+        catch (const std::exception& e) {
+            LOG("Excepcion en el bucle principal: %s", e.what());
+            ok = false;
+            break;
+        }
 
         // Límite de FPS (panel Configuración). 0 = sin límite.
         const int limit = renderer.GetFpsLimit();
@@ -81,6 +95,8 @@ void Engine::Run() {
             if (elapsed < target) SDL_DelayNS(target - elapsed);
         }
     }
+    isRunning = false;
+    return ok;
 }
 
 // ─────────────────────────────────────────────
@@ -120,7 +136,8 @@ void Engine::ProcessInput() {
             editor.HandleDroppedFile(path, event.drop.x, event.drop.y);
         }
         else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            if (!editor.WantCaptureMouse()) {
+            // Solo si el ratón está sobre la imagen de la ventana "Escena"
+            if (editor.IsSceneHovered()) {
                 const SDL_Keymod mod = SDL_GetModState();
                 if (event.button.button == SDL_BUTTON_RIGHT) {
                     // Clic derecho (mantener): mirar alrededor + moverse con WASD
@@ -137,8 +154,9 @@ void Engine::ProcessInput() {
                     } else {
                         // Clic izquierdo = seleccionar la pieza bajo el ratón (con CTRL, el modelo entero)
                         const bool wholeModel = (mod & SDL_KMOD_CTRL) != 0;
-                        renderer.PickAt(event.button.x, event.button.y,
-                                        (float)window.GetWidth(), (float)window.GetHeight(), wholeModel);
+                        const glm::vec2 pos = editor.GetScenePos();
+                        const glm::vec2 size = editor.GetSceneSize();
+                        renderer.PickAt(event.button.x - pos.x, event.button.y - pos.y, size.x, size.y, wholeModel);
                     }
                 }
             }
@@ -167,7 +185,7 @@ void Engine::ProcessInput() {
             }
         }
         else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-            if (!editor.WantCaptureMouse()) {
+            if (editor.IsSceneHovered()) {
                 renderer.OnMouseWheel(event.wheel.y);
             }
         }
@@ -203,21 +221,29 @@ void Engine::ProcessInput() {
 //  Update / Render
 // ─────────────────────────────────────────────
 
-void Engine::Update() {
+bool Engine::Update() {
     Uint64 now = SDL_GetTicks();
     float deltaTime = (lastTime > 0) ? static_cast<float>(now - lastTime) / 1000.0f : 0.016f;
     lastTime = now;
 
     editor.RecordFrameTime(deltaTime);
     renderer.Update(deltaTime, !editor.WantTextInput());
+    return true;
 }
 
-void Engine::Render() {
+bool Engine::Render() {
     editor.BeginFrame();
-    editor.Draw(window);       // paneles de la interfaz
-    renderer.Render(window);   // escena 3D
-    editor.EndFrame();         // la interfaz se dibuja encima de la escena
+    editor.Draw(window);       // paneles (la ventana "Escena" fija el tamaño del framebuffer)
+    renderer.Render();         // escena 3D en su framebuffer
+
+    // Fondo de la ventana principal, debajo de la interfaz
+    glViewport(0, 0, window.GetWidth(), window.GetHeight());
+    glClearColor(0.08f, 0.08f, 0.10f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    editor.EndFrame();
     window.SwapBuffers();
+    return true;
 }
 
 // ─────────────────────────────────────────────
@@ -225,6 +251,10 @@ void Engine::Render() {
 // ─────────────────────────────────────────────
 
 void Engine::CleanUp() {
+    if (!started) return;
+    started = false;
+
+    // Orden inverso a Init: el editor y el renderer liberan GPU antes de destruir el contexto
     editor.CleanUp();
     renderer.CleanUp();
     window.CleanUp();

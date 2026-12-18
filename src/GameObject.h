@@ -6,18 +6,15 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include "Component.h"
-#include "ComponentTransform.h"
-#include "ComponentMesh.h"
-#include "ComponentTexture.h"
-#include "ComponentCamera.h"
+
+class ComponentTransform;
 
 // GameObject: un objeto de la escena formado por componentes.
 // Cuando se importa un FBX se crea un GameObject por cada nodo del fichero, formando un árbol:
 //   BakerHouse.fbx
 //     |- Baker_house
 //     |- Chimney
-// Todo GameObject se crea con sus 3 componentes básicos: Transform, Mesh y Textura
-// (un GameObject vacío tiene el Mesh sin geometría).
+// Solo el Transform es obligatorio; el resto de componentes se añaden o quitan.
 class GameObject {
 public:
     explicit GameObject(const std::string& name = "GameObject", GameObject* parent = nullptr);
@@ -35,6 +32,9 @@ public:
     // --- Componentes ---
     // Crea un componente del tipo indicado y lo añade (si ya existe uno, devuelve el existente)
     Component* CreateComponent(ComponentType type);
+    // Quita un componente (el Transform no se puede quitar)
+    bool RemoveComponent(ComponentType type);
+    bool HasComponent(ComponentType type) const;
 
     // Búsqueda por tipo: gameObject->GetComponent<ComponentMesh>()
     // Se compara el tipo antes del static_cast, así nunca se convierte a un tipo equivocado.
@@ -68,11 +68,8 @@ public:
     GameObject* parent = nullptr;
     std::vector<std::shared_ptr<GameObject>> children;
 
-    // Acceso directo a los 3 componentes básicos (los mismos que devuelve GetComponent<T>()).
-    // Siempre existen: se crean en el constructor.
+    // Transform: siempre existe (se crea en el constructor)
     ComponentTransform* transform = nullptr;
-    ComponentMesh*      mesh      = nullptr;
-    ComponentTexture*   texture   = nullptr;
 
 private:
     std::vector<std::unique_ptr<Component>> components;

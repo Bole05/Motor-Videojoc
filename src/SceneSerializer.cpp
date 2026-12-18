@@ -1,5 +1,9 @@
 #include "SceneSerializer.h"
 #include "GameObject.h"
+#include "ComponentTransform.h"
+#include "ComponentMesh.h"
+#include "ComponentTexture.h"
+#include "ComponentCamera.h"
 #include "Geometria.h"
 #include "Texture.h"
 #include "ResourceModel.h"
@@ -88,35 +92,37 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         t["baseTransform"] = Mat4ToJson(obj.transform->baseTransform);
         j["transform"] = t;
 
-        // Mesh: de donde sale, no los vertices
-        json m;
-
-        if (!obj.mesh->resourceRefs.empty()) {
-            // Recursos: UIDs de malla y textura
-            json refs = json::array();
-            for (const ModelMeshRef& ref : obj.mesh->resourceRefs) {
-                json r;
-                r["mesh"] = ref.mesh;
-                r["texture"] = ref.texture;
-                refs.push_back(r);
+        // Mesh (opcional): de donde sale, no los vertices
+        if (const ComponentMesh* mesh = obj.GetComponent<ComponentMesh>()) {
+            json m;
+            if (!mesh->resourceRefs.empty()) {
+                // Recursos: UIDs de malla y textura
+                json refs = json::array();
+                for (const ModelMeshRef& ref : mesh->resourceRefs) {
+                    json r;
+                    r["mesh"] = ref.mesh;
+                    r["texture"] = ref.texture;
+                    refs.push_back(r);
+                }
+                m["resources"] = refs;
             }
-            m["resources"] = refs;
-        }
-        else {
-            m["source"] = obj.mesh->geometry ? MakeRelativePath(obj.mesh->geometry->GetFilePath()) : "";
-            m["meshIndices"] = obj.mesh->meshIndices;
+            else {
+                m["source"] = mesh->geometry ? MakeRelativePath(mesh->geometry->GetFilePath()) : "";
+                m["meshIndices"] = mesh->meshIndices;
+            }
+            m["color"] = Vec3ToJson(mesh->color);
+            m["wireframe"] = mesh->wireframe;
+            j["mesh"] = m;
         }
 
-        m["color"] = Vec3ToJson(obj.mesh->color);
-        m["wireframe"] = obj.mesh->wireframe;
-        j["mesh"] = m;
-
-        // Textura
-        json tx;
-        tx["showTexture"] = obj.texture->showTexture;
-        tx["overrideTexture"] = obj.texture->HasOverride() ? MakeRelativePath(obj.texture->overrideTexture->GetPath()) : "";
-        tx["useCheckerTexture"] = obj.texture->useCheckerTexture;
-        j["texture"] = tx;
+        // Textura (opcional)
+        if (const ComponentTexture* texture = obj.GetComponent<ComponentTexture>()) {
+            json tx;
+            tx["showTexture"] = texture->showTexture;
+            tx["overrideTexture"] = texture->HasOverride() ? MakeRelativePath(texture->overrideTexture->GetPath()) : "";
+            tx["useCheckerTexture"] = texture->useCheckerTexture;
+            j["texture"] = tx;
+        }
 
         // Camara (opcional)
         if (const ComponentCamera* camera = obj.GetComponent<ComponentCamera>()) {
@@ -196,22 +202,23 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         // Mesh
         if (j.contains("mesh")) {
             const json& m = j["mesh"];
-            obj->mesh->color = ReadVec3(m, "color", glm::vec3(0.75f));
-            obj->mesh->wireframe = m.value("wireframe", false);
+            auto* mesh = static_cast<ComponentMesh*>(obj->CreateComponent(ComponentType::MESH));
+            mesh->color = ReadVec3(m, "color", glm::vec3(0.75f));
+            mesh->wireframe = m.value("wireframe", false);
 
             const std::string source = m.value("source", std::string());
             if (m.contains("resources") && m["resources"].is_array() && !m["resources"].empty()) {
                 // Recursos por UID
                 std::vector<ModelMeshRef> refs;
                 for (const auto& r : m["resources"]) refs.push_back({ r.value("mesh", 0u), r.value("texture", 0u) });
-                obj->mesh->SetMeshResources(refs);
+                mesh->SetMeshResources(refs);
             }
             else if (!source.empty()) {
-                obj->mesh->geometry = GetGeometry(source, cache);
-                if (obj->mesh->geometry && m.contains("meshIndices")) {
+                mesh->geometry = GetGeometry(source, cache);
+                if (mesh->geometry && m.contains("meshIndices")) {
                     for (const auto& idx : m["meshIndices"]) {
                         const unsigned int i = idx.get<unsigned int>();
-                        if (i < obj->mesh->geometry->GetMeshCount()) obj->mesh->meshIndices.push_back(i);
+                        if (i < mesh->geometry->GetMeshCount()) mesh->meshIndices.push_back(i);
                     }
                 }
             }
@@ -230,10 +237,11 @@ namespace {   // funciones internas de este .cpp = esconder que otra class no la
         // Textura
         if (j.contains("texture")) {
             const json& tx = j["texture"];
-            obj->texture->showTexture = tx.value("showTexture", true);
-            obj->texture->useCheckerTexture = tx.value("useCheckerTexture", false);
+            auto* texture = static_cast<ComponentTexture*>(obj->CreateComponent(ComponentType::TEXTURE));
+            texture->showTexture = tx.value("showTexture", true);
+            texture->useCheckerTexture = tx.value("useCheckerTexture", false);
             const std::string texPath = tx.value("overrideTexture", std::string());
-            if (!texPath.empty()) obj->texture->overrideTexture = GetTexture(texPath, cache);
+            if (!texPath.empty()) texture->overrideTexture = GetTexture(texPath, cache);
         }
 
         // Hijos
@@ -330,13 +338,13 @@ bool SceneSerializer::FromString(const std::string& text, SceneList& outScene, S
 
 void SceneSerializer::CollectResources(const SceneList& scene, SceneResourceCache& cache) {
     for (const auto& obj : scene) {
-        if (obj->mesh->geometry && !obj->mesh->geometry->IsFromResources()) {
-            cache.geometries.emplace(MakeRelativePath(obj->mesh->geometry->GetFilePath()),
-                obj->mesh->geometry);
+        const ComponentMesh* mesh = obj->GetComponent<ComponentMesh>();
+        if (mesh && mesh->geometry && !mesh->geometry->IsFromResources()) {
+            cache.geometries.emplace(MakeRelativePath(mesh->geometry->GetFilePath()), mesh->geometry);
         }
-        if (obj->texture->HasOverride()) {
-            cache.textures.emplace(MakeRelativePath(obj->texture->overrideTexture->GetPath()),
-                obj->texture->overrideTexture);
+        const ComponentTexture* texture = obj->GetComponent<ComponentTexture>();
+        if (texture && texture->HasOverride()) {
+            cache.textures.emplace(MakeRelativePath(texture->overrideTexture->GetPath()), texture->overrideTexture);
         }
         CollectResources(obj->children, cache);
     }

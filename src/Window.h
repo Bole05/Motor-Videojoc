@@ -30,4 +30,5 @@ private:
     SDL_GLContext gl_context = nullptr;
     unsigned int width = 0;
     unsigned int height = 0;
+    bool sdlInitialized = false;
 };

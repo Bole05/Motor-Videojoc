@@ -1,4 +1,11 @@
 #include "Renderer.h"
+#include "GameObject.h"
+#include "ComponentTransform.h"
+#include "ComponentMesh.h"
+#include "ComponentTexture.h"
+#include "Geometria.h"
+#include "Texture.h"
+#include <SDL3/SDL.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <functional>
@@ -12,6 +19,12 @@
 
 // Segundos desde que arrancó SDL (para animaciones: pulso de la selección, uTime del shader)
 static float GetTimeSeconds() { return (float)SDL_GetTicks() / 1000.0f; }
+
+// Componente Mesh con geometría (nullptr si el objeto no tiene o está desactivado)
+static ComponentMesh* GetDrawableMesh(const GameObject& obj) {
+    ComponentMesh* mesh = obj.GetComponent<ComponentMesh>();
+    return (mesh && mesh->IsActive() && mesh->geometry) ? mesh : nullptr;
+}
 
 // ─────────────────────────────────────────────
 //  Constructor / Destructor
@@ -28,6 +41,8 @@ Renderer::~Renderer() {
 // ─────────────────────────────────────────────
 
 bool Renderer::Init() {
+    initialized = true;
+
     // 1. Configurar GL_LIGHT0 (luz blanca difusa y especular)
     GLfloat lightAmbient[]  = { 0.35f, 0.35f, 0.35f, 1.0f };
     GLfloat lightDiffuse[]  = { 0.9f,  0.9f,  0.9f,  1.0f };
@@ -134,7 +149,10 @@ static std::shared_ptr<GameObject> CreateNodeObject(const ModelNodeData& node, c
     GameObject* parent) {
     auto obj = std::make_shared<GameObject>(node.name, parent);
     obj->filePath = path;
-    if (!node.meshes.empty()) obj->mesh->SetMeshResources(node.meshes);
+    if (!node.meshes.empty()) {
+        static_cast<ComponentMesh*>(obj->CreateComponent(ComponentType::MESH))->SetMeshResources(node.meshes);
+        obj->CreateComponent(ComponentType::TEXTURE);
+    }
     if (!obj->transform->SetFromMatrix(node.transform)) {
         obj->transform->baseTransform = node.transform; // No se pudo descomponer: se usa la matriz tal cual
     }
@@ -169,7 +187,10 @@ bool Renderer::AddModel(const std::string& path) {
     // Raiz: centra y escala el modelo con el centro y radio del .model
     auto obj = std::make_shared<GameObject>(fileName);
     obj->filePath = path;
-    if (!rootNode.meshes.empty()) obj->mesh->SetMeshResources(rootNode.meshes);
+    obj->CreateComponent(ComponentType::TEXTURE);   // textura manual del modelo (la heredan los hijos)
+    if (!rootNode.meshes.empty()) {
+        static_cast<ComponentMesh*>(obj->CreateComponent(ComponentType::MESH))->SetMeshResources(rootNode.meshes);
+    }
     const glm::mat4 normalize = glm::translate(glm::scale(glm::mat4(1.0f), glm::vec3(model.scale / model.radius)),
         -model.center);
     obj->transform->baseTransform = normalize * rootNode.transform;
@@ -204,8 +225,9 @@ bool Renderer::ApplyTextureToSelected(const std::string& path) {
         LOG("No se pudo cargar la textura: %s", path.c_str());
         return false;
     }
-    sel->texture->overrideTexture = tex;
-    sel->texture->showTexture = true;
+    auto* texture = static_cast<ComponentTexture*>(sel->CreateComponent(ComponentType::TEXTURE));
+    texture->overrideTexture = tex;
+    texture->showTexture = true;
     LOG("Textura '%s' asignada a '%s'", path.c_str(), sel->name.c_str());
     return true;
 }
@@ -292,6 +314,14 @@ std::shared_ptr<GameObject> Renderer::FindShared(const GameObject* raw) const {
 }
 
 // "GameObject", "GameObject (1)", "GameObject (2)"... sin repetir nombres de la escena
+std::vector<std::shared_ptr<GameObject>>& Renderer::SiblingList(GameObject* parent) {
+    return parent ? parent->children : objects;
+}
+
+ComponentCamera* Renderer::GetEditorCamera() const {
+    return editorCamera->GetComponent<ComponentCamera>();
+}
+
 std::string Renderer::MakeUniqueName(const std::string& base) const {
     std::set<std::string> used;
     std::function<void(const std::vector<std::shared_ptr<GameObject>>&)> collect =
@@ -490,7 +520,14 @@ void Renderer::ResetCamera() {
 //  Render: escena 3D con OpenGL (la interfaz la dibuja el Editor encima)
 // ─────────────────────────────────────────────
 
-void Renderer::Render(const Window& window) {
+void Renderer::Render() {
+    if (sceneFBO == 0 || sceneWidth <= 0 || sceneHeight <= 0) return;
+
+    GLint prevViewport[4];
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+    glViewport(0, 0, sceneWidth, sceneHeight);
+
     // Estado de OpenGL elegido en el panel Configuración
     if (depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (cullFace) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
@@ -498,11 +535,12 @@ void Renderer::Render(const Window& window) {
     // Limpiar pantalla
     glClearColor(clearColor.r, clearColor.g, clearColor.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);   // alfa a 1: la imagen en ImGui queda opaca
 
     // Proyeccion y vista de la camara del editor
     SyncEditorCamera();
     const ComponentCamera* camera = GetEditorCamera();
-    const float aspect = (float)window.GetWidth() / (float)(std::max)(window.GetHeight(), 1u);
+    const float aspect = (float)sceneWidth / (float)sceneHeight;
     glm::mat4 projection = camera->GetProjectionMatrix(aspect);
     glMatrixMode(GL_PROJECTION);
     glLoadMatrixf(glm::value_ptr(projection));
@@ -564,6 +602,53 @@ void Renderer::Render(const Window& window) {
 
     // El puntero solo vale durante este frame (la cámara se podría borrar desde el editor)
     cullingCamera = nullptr;
+
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+}
+
+void Renderer::ResizeSceneBuffer(int width, int height) {
+    width = (std::max)(width, 1);
+    height = (std::max)(height, 1);
+    if (sceneFBO != 0 && width == sceneWidth && height == sceneHeight) return;
+
+    DestroySceneBuffer();
+    sceneWidth = width;
+    sceneHeight = height;
+
+    glGenTextures(1, &sceneColor);
+    glBindTexture(GL_TEXTURE_2D, sceneColor);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenRenderbuffers(1, &sceneDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    glGenFramebuffers(1, &sceneFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
+    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (!complete) {
+        LOG("Error: el framebuffer de la escena no esta completo (%dx%d)", width, height);
+        DestroySceneBuffer();
+    }
+}
+
+void Renderer::DestroySceneBuffer() {
+    if (sceneFBO != 0)   { glDeleteFramebuffers(1, &sceneFBO);    sceneFBO = 0; }
+    if (sceneColor != 0) { glDeleteTextures(1, &sceneColor);      sceneColor = 0; }
+    if (sceneDepth != 0) { glDeleteRenderbuffers(1, &sceneDepth); sceneDepth = 0; }
+    sceneWidth = sceneHeight = 0;
 }
 
 // ─────────────────────────────────────────────
@@ -653,16 +738,21 @@ void Renderer::RenderNode(const std::shared_ptr<GameObject>& obj, const glm::mat
 
     // Propiedades que se heredan del padre
     const bool isSelected = inheritedSelected || (obj == selectedObject);
-    const Texture* nodeTexture = (obj->texture->overrideTexture && obj->texture->overrideTexture->IsLoaded())
-                                 ? obj->texture->overrideTexture.get() : inheritedTexture;
-    if (obj->texture->useCheckerTexture && checkerTexture && checkerTexture->IsLoaded()) {
+    // Sin componente Textura se hereda la del padre
+    const ComponentTexture* tex = obj->GetComponent<ComponentTexture>();
+    if (tex && !tex->IsActive()) tex = nullptr;
+    const Texture* nodeTexture = (tex && tex->HasOverride()) ? tex->overrideTexture.get() : inheritedTexture;
+    if (tex && tex->useCheckerTexture && checkerTexture && checkerTexture->IsLoaded()) {
         nodeTexture = checkerTexture.get();   // la textura de comprobación tiene prioridad
     }
-    const bool showTex   = (inheritedShowTexture && obj->texture->showTexture) || obj->texture->useCheckerTexture;
-    const bool wireframe = inheritedWireframe || obj->mesh->wireframe;
+    const bool showTex = tex ? ((inheritedShowTexture && tex->showTexture) || tex->useCheckerTexture)
+                             : inheritedShowTexture;
+
+    ComponentMesh* mesh = GetDrawableMesh(*obj);
+    const bool wireframe = inheritedWireframe || (mesh && mesh->wireframe);
 
     // Frustum culling
-    const bool hasMesh = obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty();
+    const bool hasMesh = mesh && mesh->HasGeometry();
     const bool culled = hasMesh && IsOutsideFrustum(*obj);
     if (hasMesh) {
         if (culled) ++culledMeshes;
@@ -675,12 +765,12 @@ void Renderer::RenderNode(const std::shared_ptr<GameObject>& obj, const glm::mat
 
         if (useShaders && shader.IsValid()) {
             // Camino con SHADER: se pasan la matriz del objeto y su color como uniforms
-            glm::vec3 col = obj->mesh->color;
+            glm::vec3 col = mesh->color;
             if (isSelected) col = glm::clamp(col * 1.15f, 0.0f, 1.0f);
             shader.SetMat4("uModel", world);
             shader.SetMat3("uNormalMatrix", glm::transpose(glm::inverse(glm::mat3(world))));
             shader.SetVec3("uColor", col);
-            obj->mesh->geometry->DrawShader(obj->mesh->meshIndices, globalShowTextures && showTex, nodeTexture,
+            mesh->geometry->DrawShader(mesh->meshIndices, globalShowTextures && showTex, nodeTexture,
                                   shader.GetUniformLocation("uHasTexture"));
         } else {
             // Camino antiguo: pipeline fijo de OpenGL
@@ -689,10 +779,10 @@ void Renderer::RenderNode(const std::shared_ptr<GameObject>& obj, const glm::mat
 
             // Configurar material
             const bool useTex = globalShowTextures && showTex;
-            const bool texturedNow = useTex && obj->mesh->geometry->HasUVs() &&
-                (obj->mesh->geometry->HasAnyTexture() || nodeTexture != nullptr);
+            const bool texturedNow = useTex && mesh->geometry->HasUVs() &&
+                (mesh->geometry->HasAnyTexture() || nodeTexture != nullptr);
             // Con textura usamos blanco para no oscurecerla (GL_MODULATE multiplica textura * color)
-            glm::vec3 objCol = texturedNow ? glm::vec3(1.0f) : obj->mesh->color;
+            glm::vec3 objCol = texturedNow ? glm::vec3(1.0f) : mesh->color;
             if (isSelected) {
                 // Ligeramente resaltado si está seleccionado
                 objCol = glm::clamp(objCol * 1.15f, 0.0f, 1.0f);
@@ -713,7 +803,7 @@ void Renderer::RenderNode(const std::shared_ptr<GameObject>& obj, const glm::mat
                 glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
             }
 
-            obj->mesh->geometry->Draw(obj->mesh->meshIndices, useTex, nodeTexture);
+            mesh->geometry->Draw(mesh->meshIndices, useTex, nodeTexture);
 
             glPopMatrix();
         }
@@ -765,7 +855,8 @@ static void DrawAABB(const glm::vec3& mn, const glm::vec3& mx, const glm::vec3& 
 static void AccumulateWorldAABB(const GameObject* o, const glm::mat4& world, bool recursive,
                                 glm::vec3& mn, glm::vec3& mx, bool& any) {
     glm::vec3 lmin, lmax;
-    if (o->mesh->geometry && o->mesh->geometry->GetLocalAABB(o->mesh->meshIndices, lmin, lmax)) {
+    const ComponentMesh* mesh = GetDrawableMesh(*o);
+    if (mesh && mesh->geometry->GetLocalAABB(mesh->meshIndices, lmin, lmax)) {
         glm::vec3 c[8];
         BoxCorners(lmin, lmax, world, c);
         for (const auto& p : c) { mn = glm::min(mn, p); mx = glm::max(mx, p); }
@@ -818,8 +909,8 @@ void Renderer::RebuildOctreeIfDirty() {
             if (!obj) return;
             const glm::mat4 world = parentWorld * LocalMatrix(*obj);
             glm::vec3 lmin, lmax;
-            if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty() &&
-                obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) {
+            const ComponentMesh* mesh = GetDrawableMesh(*obj);
+            if (mesh && mesh->HasGeometry() && mesh->geometry->GetLocalAABB(mesh->meshIndices, lmin, lmax)) {
                 glm::vec3 corners[8];
                 BoxCorners(lmin, lmax, world, corners);
                 Octree::Item item;
@@ -916,8 +1007,8 @@ void Renderer::RenderHighlightNode(const GameObject* obj, const glm::mat4& world
     if (!obj || !obj->visible) return;
 
     // Lo descartado por el frustum culling tampoco se resalta
-    if (obj->mesh->geometry && obj->mesh->geometry->HasMesh() && !obj->mesh->meshIndices.empty() &&
-        !IsOutsideFrustum(*obj)) {
+    const ComponentMesh* mesh = GetDrawableMesh(*obj);
+    if (mesh && mesh->HasGeometry() && !IsOutsideFrustum(*obj)) {
         glMatrixMode(GL_MODELVIEW);
         glPushMatrix();
         glLoadMatrixf(glm::value_ptr(view * world));
@@ -942,7 +1033,7 @@ void Renderer::RenderHighlightNode(const GameObject* obj, const glm::mat4& world
             glColor4f(c.r, c.g, c.b, 0.9f);
         }
 
-        obj->mesh->geometry->Draw(obj->mesh->meshIndices, false, nullptr);   // sin texturas: sólo el color
+        mesh->geometry->Draw(mesh->meshIndices, false, nullptr);   // sin texturas: sólo el color
         glPopMatrix();
     }
 
@@ -975,12 +1066,12 @@ static bool RayAABB(const glm::vec3& o, const glm::vec3& d, const glm::vec3& mn,
     return true;
 }
 
-void Renderer::PickAt(float x, float y, float windowWidth, float windowHeight, bool selectWholeModel) {
-    if (windowWidth <= 0.0f || windowHeight <= 0.0f) return;
+void Renderer::PickAt(float x, float y, float viewWidth, float viewHeight, bool selectWholeModel) {
+    if (viewWidth <= 0.0f || viewHeight <= 0.0f) return;
 
     // 1) Píxel -> coordenadas normalizadas (-1..1) -> rayo en el mundo
-    const float ndcX = 2.0f * x / windowWidth - 1.0f;
-    const float ndcY = 1.0f - 2.0f * y / windowHeight;
+    const float ndcX = 2.0f * x / viewWidth - 1.0f;
+    const float ndcY = 1.0f - 2.0f * y / viewHeight;
     const glm::mat4 invVP = glm::inverse(lastProjection * lastView);
     glm::vec4 nearP = invVP * glm::vec4(ndcX, ndcY, -1.0f, 1.0f);
     glm::vec4 farP  = invVP * glm::vec4(ndcX, ndcY,  1.0f, 1.0f);
@@ -1001,7 +1092,8 @@ void Renderer::PickAt(float x, float y, float windowWidth, float windowHeight, b
         std::shared_ptr<GameObject> obj = item->object.lock();
         if (!obj || !obj->IsVisibleInHierarchy()) continue;
         glm::vec3 lmin, lmax;
-        if (!obj->mesh->geometry || !obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) continue;
+        const ComponentMesh* mesh = GetDrawableMesh(*obj);
+        if (!mesh || !mesh->geometry->GetLocalAABB(mesh->meshIndices, lmin, lmax)) continue;
 
         // Rayo en local sin normalizar: t igual que en el mundo
         const glm::mat4 invWorld = glm::inverse(obj->GetWorldMatrix());
@@ -1011,7 +1103,7 @@ void Renderer::PickAt(float x, float y, float windowWidth, float windowHeight, b
         float tBox = 0.0f;
         if (RayAABB(lo, ld, lmin, lmax, tBox) && tBox < bestT) {
             float tTri = 0.0f;
-            if (obj->mesh->geometry->RaycastLocal(obj->mesh->meshIndices, lo, ld, tTri) && tTri < bestT) {
+            if (mesh->geometry->RaycastLocal(mesh->meshIndices, lo, ld, tTri) && tTri < bestT) {
                 bestT = tTri;
                 best = obj;
             }
@@ -1099,7 +1191,8 @@ bool Renderer::RenderDebugNode(const std::shared_ptr<GameObject>& obj, const glm
     // 1) Caja de la malla propia del nodo
     bool any = false;
     glm::vec3 lmin, lmax;
-    if (obj->mesh->geometry && obj->mesh->geometry->GetLocalAABB(obj->mesh->meshIndices, lmin, lmax)) {
+    const ComponentMesh* mesh = GetDrawableMesh(*obj);
+    if (mesh && mesh->geometry->GetLocalAABB(mesh->meshIndices, lmin, lmax)) {
         glm::vec3 corners[8];
         BoxCorners(lmin, lmax, world, corners);
         for (const auto& p : corners) { outMin = glm::min(outMin, p); outMax = glm::max(outMax, p); }
@@ -1118,9 +1211,9 @@ bool Renderer::RenderDebugNode(const std::shared_ptr<GameObject>& obj, const glm
     }
 
     // 1b) Normales de la malla (vértice y/o cara)
-    if (draw && obj->mesh->geometry && (debugShowVertexNormals || debugShowFaceNormals)) {
+    if (draw && mesh && (debugShowVertexNormals || debugShowFaceNormals)) {
         std::vector<glm::vec3> vLines, fLines;
-        obj->mesh->geometry->BuildNormalLines(obj->mesh->meshIndices, world, debugNormalLength,
+        mesh->geometry->BuildNormalLines(mesh->meshIndices, world, debugNormalLength,
                                     debugShowVertexNormals ? &vLines : nullptr,
                                     debugShowFaceNormals ? &fLines : nullptr);
         auto drawLines = [](const std::vector<glm::vec3>& lines, const glm::vec3& col) {
@@ -1202,8 +1295,10 @@ void Renderer::AddPrimitive(PrimitiveType type) {
     }
     auto obj = std::make_shared<GameObject>(MakeUniqueName(Geometria::PrimitiveName(type)));
     obj->filePath = geom->GetFilePath();
-    obj->mesh->geometry = geom;
-    obj->mesh->meshIndices = { 0 };
+    auto* mesh = static_cast<ComponentMesh*>(obj->CreateComponent(ComponentType::MESH));
+    mesh->geometry = geom;
+    mesh->meshIndices = { 0 };
+    obj->CreateComponent(ComponentType::TEXTURE);
     // Como en Unity: aparece en el punto que está mirando la cámara
     obj->transform->position = cameraPosition + GetCameraForward() * cameraFocusDistance;
 
@@ -1234,10 +1329,20 @@ void Renderer::CreateCheckerTexture() {
 // ─────────────────────────────────────────────
 
 void Renderer::CleanUp() {
-    resources.CleanUp();    
+    if (!initialized) return;
+    initialized = false;
+
+    // Primero la escena (suelta sus recursos) y después el ResourceManager
+    selectedObject.reset();
+    objects.clear();
+    editorCamera.reset();
+    octree.Build({});
+    octreeObjects.clear();
+    frustumVisible.clear();
+
+    resources.CleanUp();
     shader.CleanUp();
     checkerTexture.reset();
+    DestroySceneBuffer();
     Geometria::DebugShutdown();
-
-    objects.clear();
 }

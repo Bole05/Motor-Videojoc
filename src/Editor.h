@@ -40,6 +40,11 @@ public:
     bool WantCaptureMouse() const;
     bool WantTextInput() const;
 
+    // Vista de escena: ratón encima de la imagen, y su posición / tamaño en la ventana
+    bool IsSceneHovered() const { return sceneHovered; }
+    glm::vec2 GetScenePos() const { return scenePos; }
+    glm::vec2 GetSceneSize() const { return sceneSize; }
+
     // Guarda el tiempo del frame para las gráficas de FPS / ms del panel Configuración
     void RecordFrameTime(float deltaTime);
 
@@ -71,6 +76,7 @@ public:
 
 private:
     void DrawUI(Window& window);
+    void DrawSceneWindow();
     void DrawMainMenuBar(Window& window);
     void DrawHierarchyPanel();
     void DrawHierarchyNode(const std::shared_ptr<GameObject>& obj);
@@ -89,6 +95,12 @@ private:
 
     Renderer& renderer;
     bool initialized = false;
+
+    // Ventana "Escena" (textura del framebuffer del Renderer)
+    bool sceneHovered = false;
+    bool sceneActive = false;   // clic mantenido en la escena (cámara): no cuenta para el historial
+    glm::vec2 scenePos = glm::vec2(0.0f);
+    glm::vec2 sceneSize = glm::vec2(0.0f);
 
     // Ventanas del editor (se muestran / ocultan desde el menú View)
     bool showHierarchy = true;

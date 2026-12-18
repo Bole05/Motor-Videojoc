@@ -20,6 +20,7 @@ bool Window::Init(const char* title, unsigned int w, unsigned int h, bool resiza
         LOG("Error al inicializar SDL3: %s", SDL_GetError());
         return false;
     }
+    sdlInitialized = true;
     LOG("SDL3 inicializado correctamente (version %d.%d.%d).", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()), SDL_VERSIONNUM_MICRO(SDL_GetVersion()));
 
     // 2. Configuración de atributos de OpenGL antes de crear la ventana
@@ -81,7 +82,10 @@ void Window::CleanUp() {
         window = nullptr;
     }
 
-    SDL_Quit();
+    if (sdlInitialized) {
+        SDL_Quit();
+        sdlInitialized = false;
+    }
 }
 
 void Window::SwapBuffers() {

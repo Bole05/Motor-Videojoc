@@ -2,19 +2,17 @@
 #include "Engine.h"
 
 int main(int argc, char* argv[]) {
-    // 1. Instanciamos el Motor
     Engine engine;
 
-    // 2. Inicializamos todos los subsistemas (Ventana, OpenGL/Glad, Texturas, Geometría)
+    // Si Init o el bucle fallan, se limpia igual: cada módulo solo libera lo que llegó a crear
+    int result = 0;
     if (!engine.Init()) {
-        return -1;
+        result = -1;
+    }
+    else if (!engine.Run()) {
+        result = -1;
     }
 
-    // 3. Ejecutamos el bucle principal del motor
-    engine.Run();
-
-    // 4. Limpieza de recursos al salir
     engine.CleanUp();
-
-    return 0;
+    return result;
 }

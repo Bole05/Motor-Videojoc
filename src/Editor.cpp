@@ -1,6 +1,10 @@
 #include "Editor.h"
 #include "Renderer.h"
 #include "GameObject.h"
+#include "ComponentTransform.h"
+#include "ComponentMesh.h"
+#include "ComponentTexture.h"
+#include "ComponentCamera.h"
 #include "Geometria.h"
 #include "Texture.h"
 #include "Shader.h"
@@ -85,10 +89,18 @@ bool Editor::Init(Window& window) {
 }
 
 void Editor::CleanUp() {
-    if (!initialized) return;
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
-    ImGui::DestroyContext();
+    // Mallas y texturas que guarda el editor: se sueltan antes de destruir el contexto de OpenGL
+    textureDropZones.clear();
+    undo.Clear();
+    playSnapshot.clear();
+
+    // Solo se cierra lo que se llegó a inicializar (Init puede fallar a medias)
+    if (ImGui::GetCurrentContext()) {
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.BackendRendererUserData) ImGui_ImplOpenGL3_Shutdown();
+        if (io.BackendPlatformUserData) ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+    }
     initialized = false;
 }
 
@@ -164,7 +176,7 @@ void Editor::UpdateUndoHistory() {
     else if (pendingHistoryStep > 0) Redo();
     pendingHistoryStep = 0;
 
-    const bool anyItemActive = ImGui::IsAnyItemActive();
+    const bool anyItemActive = ImGui::IsAnyItemActive() && !sceneActive;
     if (anyItemActive || sceneChanged) renderer.MarkOctreeDirty();
 
     // En Play no se guarda historial: Stop vuelve al estado de antes
@@ -343,7 +355,8 @@ void Editor::DrawHierarchyNode(const std::shared_ptr<GameObject>& obj) {
     }
 
     const char* visTag = obj->visible ? "[v] " : "[x] ";
-    const char* typeTag = obj->mesh->geometry ? "" : "(o) "; // (o) = GameObject vacío
+    const ComponentMesh* objMesh = obj->GetComponent<ComponentMesh>();
+    const char* typeTag = (objMesh && objMesh->geometry) ? "" : "(o) "; // (o) = sin malla
     const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)obj->uid, flags, "%s%s%s", visTag, typeTag, obj->name.c_str());
     const ImVec2 rowMin = ImGui::GetItemRectMin();
     const ImVec2 rowMax = ImGui::GetItemRectMax();
@@ -779,8 +792,10 @@ void Editor::DrawConfigPanel(Window& window) {
         // Texturas distintas que hay en la escena (de los materiales y las asignadas a mano)
         std::set<const Texture*> textures;
         std::function<void(const std::shared_ptr<GameObject>&)> collect = [&](const std::shared_ptr<GameObject>& o) {
-            if (o->texture->overrideTexture && o->texture->overrideTexture->IsLoaded()) textures.insert(o->texture->overrideTexture.get());
-            if (o->mesh->geometry) for (const auto& mt : o->mesh->geometry->GetMaterials())
+            const ComponentTexture* tex = o->GetComponent<ComponentTexture>();
+            if (tex && tex->HasOverride()) textures.insert(tex->overrideTexture.get());
+            const ComponentMesh* mesh = o->GetComponent<ComponentMesh>();
+            if (mesh && mesh->geometry) for (const auto& mt : mesh->geometry->GetMaterials())
                 if (mt.texture && mt.texture->IsLoaded()) textures.insert(mt.texture.get());
             for (const auto& c : o->children) collect(c);
         };
@@ -1114,6 +1129,9 @@ void Editor::DrawUI(Window& window) {
     // 1. Barra de Menú Principal Superior (File / GameObject / Geometrias Basicas / View / Debug / Help)
     DrawMainMenuBar(window);
 
+    // Vista 3D: textura del framebuffer en la ventana "Escena"
+    DrawSceneWindow();
+
     // 2. Panel Izquierdo: Jerarquía de Escena
     if (showHierarchy) DrawHierarchyPanel();
 
@@ -1126,13 +1144,14 @@ void Editor::DrawUI(Window& window) {
     if (showConfig)  DrawConfigPanel(window);
     if (showAbout)   DrawAboutWindow();
 
-    // Etiqueta en pantalla con la pieza seleccionada (arriba, en el centro)
-    if (renderer.selectedObject) {
+    // Etiqueta con la pieza seleccionada (arriba, en el centro de la vista de escena)
+    const bool sceneVisible = renderer.showScene && sceneSize.x > 1.0f;
+    if (renderer.selectedObject && sceneVisible) {
         std::string path = renderer.selectedObject->name;
         for (const GameObject* p = renderer.selectedObject->parent; p; p = p->parent) {
             path = p->name + "  >  " + path;
         }
-        ImGui::SetNextWindowPos(ImVec2((float)window.GetWidth() * 0.5f, 34.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowPos(ImVec2(scenePos.x + sceneSize.x * 0.5f, scenePos.y + 6.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
         ImGui::SetNextWindowBgAlpha(0.65f);
         ImGuiWindowFlags labelFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -1146,9 +1165,9 @@ void Editor::DrawUI(Window& window) {
         ImGui::End();
     }
 
-    // Leyenda del Modo Debug (arriba a la izquierda de la vista 3D, junto a la Jerarquía)
-    if (renderer.debugMode) {
-        ImGui::SetNextWindowPos(ImVec2(310.0f, 34.0f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    // Leyenda del Modo Debug (arriba a la izquierda de la vista de escena)
+    if (renderer.debugMode && sceneVisible) {
+        ImGui::SetNextWindowPos(ImVec2(scenePos.x + 6.0f, scenePos.y + 6.0f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
         ImGui::SetNextWindowBgAlpha(0.6f);
         ImGuiWindowFlags legendFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -1230,8 +1249,53 @@ void Editor::DrawUI(Window& window) {
 }
 
 // ─────────────────────────────────────────────
-//  renderer.CleanUp: liberar GPU e ImGui
+//  Ventana Escena: muestra la textura donde el Renderer dibuja la escena
 // ─────────────────────────────────────────────
+
+void Editor::DrawSceneWindow() {
+    sceneHovered = false;
+    sceneActive = false;
+    if (!renderer.showScene) return;
+
+    // Por defecto, el hueco entre Jerarquía, Inspector y Consola
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(305.0f, 30.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2((std::max)(320.0f, vp->Size.x - 305.0f - 365.0f),
+                                    (std::max)(240.0f, vp->Size.y - 30.0f - 260.0f)), ImGuiCond_FirstUseEver);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoBringToFrontOnFocus;   // no tapa a los paneles
+    const bool open = ImGui::Begin("Escena", &renderer.showScene, flags);
+    ImGui::PopStyleVar();
+
+    if (open) {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const int w = (int)(std::max)(avail.x, 1.0f);
+        const int h = (int)(std::max)(avail.y, 1.0f);
+        renderer.ResizeSceneBuffer(w, h);
+
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const ImVec2 end(pos.x + (float)w, pos.y + (float)h);
+
+        // Botón invisible: recoge los clics para que no se mueva la ventana al usar la cámara
+        ImGui::InvisibleButton("##vistaEscena", ImVec2((float)w, (float)h),
+            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        sceneHovered = ImGui::IsItemHovered();
+        sceneActive = ImGui::IsItemActive();
+
+        // V invertida: OpenGL guarda la textura de abajo a arriba
+        if (renderer.GetSceneTexture() != 0) {
+            ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)renderer.GetSceneTexture(),
+                                                 pos, end, ImVec2(0, 1), ImVec2(1, 0));
+        }
+        scenePos = glm::vec2(pos.x, pos.y);
+        sceneSize = glm::vec2((float)w, (float)h);
+    } else {
+        sceneSize = glm::vec2(0.0f);   // plegada
+    }
+    ImGui::End();
+}
 
 // ─────────────────────────────────────────────
 // Panel de Assets
@@ -1710,20 +1774,24 @@ void Editor::DrawInspectorPanel(Window& window) {
         }
     }
 
+    // Los componentes (menos el Transform) tienen una X para quitarlos; se quitan al final
+    ComponentType toRemove = ComponentType::UNKNOWN;
+
     // --- Componente Camara ---
     if (ComponentCamera* camera = sel->GetComponent<ComponentCamera>()) {
-        if (ImGui::CollapsingHeader("Camara", ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool keep = true;
+        if (ImGui::CollapsingHeader("Camara", &keep, ImGuiTreeNodeFlags_DefaultOpen)) {
             DrawCameraSettings(*camera);
         }
+        if (!keep) toRemove = ComponentType::CAMERA;
     }
 
     // --- Componente Mesh ---
     if (ComponentMesh* mesh = sel->GetComponent<ComponentMesh>()) {
-        if (ImGui::CollapsingHeader("Mesh", ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool keep = true;
+        if (ImGui::CollapsingHeader("Mesh", &keep, ImGuiTreeNodeFlags_DefaultOpen)) {
             if (!mesh->geometry) {
-                ImGui::TextDisabled("Sin malla (GameObject vacio).");
-                ImGui::TextWrapped("Sirve de contenedor: arrastra objetos encima suyo en la Jerarquia para "
-                                   "agruparlos. Al moverlo, girarlo o escalarlo, sus hijos le siguen.");
+                ImGui::TextDisabled("Sin geometria asignada.");
             } else {
                 const Geometria& geom = *mesh->geometry;
                 ImGui::TextWrapped("Fichero: %s", sel->filePath.c_str());
@@ -1766,11 +1834,13 @@ void Editor::DrawInspectorPanel(Window& window) {
             ImGui::ColorEdit3("Color difuso", glm::value_ptr(mesh->color));
             ImGui::Checkbox("Malla alambrica (wireframe)", &mesh->wireframe);
         }
+        if (!keep) toRemove = ComponentType::MESH;
     }
 
     // --- Componente Textura ---
     if (ComponentTexture* texture = sel->GetComponent<ComponentTexture>()) {
-        if (ImGui::CollapsingHeader("Textura", ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool keep = true;
+        if (ImGui::CollapsingHeader("Textura", &keep, ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox("Mostrar textura", &texture->showTexture);
             ImGui::Checkbox("Textura de comprobacion (checker)", &texture->useCheckerTexture);
             if (ImGui::IsItemHovered())
@@ -1863,6 +1933,24 @@ void Editor::DrawInspectorPanel(Window& window) {
                                    "Si lo sueltas en otro sitio, se aplica como textura manual al objeto seleccionado.");
             }
         }
+        if (!keep) toRemove = ComponentType::TEXTURE;
+    }
+
+    // --- Añadir componente ---
+    ImGui::Spacing();
+    if (ImGui::Button("Anadir componente", ImVec2(-1.0f, 0.0f))) ImGui::OpenPopup("AnadirComponente");
+    if (ImGui::BeginPopup("AnadirComponente")) {
+        const struct { ComponentType type; const char* name; } options[] = {
+            { ComponentType::MESH, "Mesh" }, { ComponentType::TEXTURE, "Textura" }, { ComponentType::CAMERA, "Camara" }
+        };
+        for (const auto& option : options) {
+            if (ImGui::MenuItem(option.name, nullptr, false, !sel->HasComponent(option.type))) {
+                sel->CreateComponent(option.type);
+                renderer.MarkOctreeDirty();
+                MarkSceneChanged();
+            }
+        }
+        ImGui::EndPopup();
     }
 
     // --- Caja envolvente en coordenadas de mundo ---
@@ -1898,6 +1986,12 @@ void Editor::DrawInspectorPanel(Window& window) {
         renderer.DeleteSelected();
     }
     ImGui::PopStyleColor();
+
+    // Quitar el componente marcado (ya no se usa ningún puntero suyo en este frame)
+    if (toRemove != ComponentType::UNKNOWN && sel->RemoveComponent(toRemove)) {
+        renderer.MarkOctreeDirty();
+        MarkSceneChanged();
+    }
 
     ImGui::End();
 }

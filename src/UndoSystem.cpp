@@ -9,6 +9,13 @@ void UndoSystem::Reset(const SceneList& scene, uint32_t selectedUID) {
     baseline = { SceneSerializer::ToString(scene), selectedUID };
 }
 
+void UndoSystem::Clear() {
+    undoStack.clear();
+    redoStack.clear();
+    baseline = Snapshot();
+    cache = SceneResourceCache();
+}
+
 bool UndoSystem::Commit(const SceneList& scene, uint32_t selectedUID) {
     std::string current = SceneSerializer::ToString(scene);
     if (current == baseline.scene) return false;

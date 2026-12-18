@@ -17,10 +17,10 @@ public:
     // Inicializa ventana, contexto OpenGL (GLAD), el Renderer y el Editor
     bool Init();
 
-    // Ejecuta el bucle principal hasta que el usuario cierre la ventana
-    void Run();
+    // Ejecuta el bucle principal. Devuelve false si se ha parado por un error.
+    bool Run();
 
-    // Libera todos los recursos y cierra la ventana
+    // Libera lo que se haya inicializado, en orden inverso. Se puede llamar varias veces.
     void CleanUp();
 
     // Getters
@@ -30,12 +30,13 @@ public:
 
 private:
     void ProcessInput();  // Gestiona eventos SDL (cierre, resize, drag & drop, ratón, teclado)
-    void Update();        // Avanza la lógica del frame con deltaTime
-    void Render();        // Escena 3D (Renderer) + interfaz (Editor) y swap de buffers
+    bool Update();        // Avanza la lógica del frame con deltaTime (false = error)
+    bool Render();        // Escena 3D (Renderer) + interfaz (Editor) y swap de buffers (false = error)
 
     Window   window;
     Renderer renderer;
     Editor   editor{ renderer };   // se declara después de renderer: lo usa desde el constructor
     bool isRunning = false;
+    bool started = false;   // Init llamado y CleanUp pendiente
     Uint64 lastTime = 0;
 };

@@ -5,14 +5,15 @@
 #include <vector>
 #include <memory>
 #include <glm/glm.hpp>
-#include "Window.h"
-#include "Texture.h"
-#include "Geometria.h"
-#include "GameObject.h"
+#include <unordered_set>
 #include "Shader.h"
 #include "Octree.h"
-#include <unordered_set>
 #include "ResourceManager.h"
+#include "ComponentCamera.h"
+
+class GameObject;
+class Texture;
+enum class PrimitiveType;
 
 // Renderer (parte del MOTOR): escena de GameObjects, cámara, selección y render 3D con OpenGL.
 // No sabe nada de ImGui: toda la interfaz (paneles, menús, inspector...) vive en la clase Editor,
@@ -36,11 +37,17 @@ public:
     float gameTime = 0.0f;     // segundos de juego desde Play
     float timeScale = 1.0f;
 
-    // Dibuja la escena 3D (la interfaz del editor se dibuja después, encima)
-    void Render(const Window& window);
+    // Dibuja la escena 3D en el framebuffer de la vista de escena
+    void Render();
 
-    // Libera los recursos de GPU
+    // Libera los recursos de GPU (seguro aunque no se haya llamado a Init)
     void CleanUp();
+
+    // Framebuffer de la vista de escena (se muestra en la ventana "Escena" del editor)
+    void ResizeSceneBuffer(int width, int height);
+    GLuint GetSceneTexture() const { return sceneColor; }
+    int GetSceneWidth() const { return sceneWidth; }
+    int GetSceneHeight() const { return sceneHeight; }
 
     // --- Gestión de Escena (Modelos FBX / OBJ) ---
     bool AddModel(const std::string& path);
@@ -71,10 +78,10 @@ public:
     int GetFpsLimit() const { return fpsLimit; }
 
     // --- Selección con el ratón en la vista 3D ---
-    // (x, y) en píxeles de la ventana. Selecciona la pieza del modelo que hay bajo el
-    // ratón (p.ej. la chimenea). Con selectWholeModel = true se selecciona el modelo raíz.
+    // (x, y) en píxeles dentro de la vista de escena. Selecciona la pieza del modelo que hay
+    // bajo el ratón (p.ej. la chimenea). Con selectWholeModel = true se selecciona el modelo raíz.
     // Si no hay nada debajo, se deselecciona.
-    void PickAt(float x, float y, float windowWidth, float windowHeight, bool selectWholeModel = false);
+    void PickAt(float x, float y, float viewWidth, float viewHeight, bool selectWholeModel = false);
     void MarkOctreeDirty() { octreeDirty = true; }
 
     // --- Controles de Cámara (los del README) ---
@@ -137,7 +144,7 @@ private:
     void InitShaders();
     // Utilidades de la jerarquía
     std::shared_ptr<GameObject> FindShared(const GameObject* raw) const;
-    std::vector<std::shared_ptr<GameObject>>& SiblingList(GameObject* parent) { return parent ? parent->children : objects; }
+    std::vector<std::shared_ptr<GameObject>>& SiblingList(GameObject* parent);
     std::string MakeUniqueName(const std::string& base) const;
 
     // Escena: lista de objetos raíz (cada uno puede tener hijos) y selección
@@ -167,7 +174,7 @@ private:
 
     // Camara del editor (fuera de la escena). Los controles se copian a su Transform.
     std::shared_ptr<GameObject> editorCamera;
-    ComponentCamera* GetEditorCamera() const { return editorCamera->GetComponent<ComponentCamera>(); }
+    ComponentCamera* GetEditorCamera() const;
     void SyncEditorCamera();
 
     // Frustum culling: descarta la primera camara de la escena con culling activo (o la del editor)
@@ -232,6 +239,16 @@ private:
 
     // Escena 3D visible (menú View > Escena)
     bool showScene = true;
+
+    // Framebuffer de la escena: color en textura + profundidad
+    void DestroySceneBuffer();
+    GLuint sceneFBO = 0;
+    GLuint sceneColor = 0;
+    GLuint sceneDepth = 0;
+    int sceneWidth = 0;
+    int sceneHeight = 0;
+
+    bool initialized = false;
 
     // Opciones del render (panel Configuración)
     int fpsLimit = 0;                 // 0 = sin límite

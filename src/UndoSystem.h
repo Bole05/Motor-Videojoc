@@ -1,5 +1,4 @@
 #pragma once
-#pragma once
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -14,6 +13,8 @@ public:
 
     // Empieza el historial con la escena actual
     void Reset(const SceneList& scene, uint32_t selectedUID);
+    // Vacía historial y caché (suelta mallas y texturas)
+    void Clear();
 
     // Guarda un paso si la escena ha cambiado
     bool Commit(const SceneList& scene, uint32_t selectedUID);
